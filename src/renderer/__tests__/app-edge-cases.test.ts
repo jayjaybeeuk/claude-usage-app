@@ -170,6 +170,30 @@ describe('timers and refresh windows', () => {
     expect(opusTimer?.textContent).toMatch(/\d/) // countdown text, not '--:--'
   })
 
+  it('resumes auto-refresh when a manual refresh ends offline mode', async () => {
+    vi.useFakeTimers()
+    const b = backend()
+    b.state.credentials = { sessionKey: 'sk', organizationId: 'org' }
+    b.state.usageData = sampleUsage()
+    b.state.cachedUsage = { data: sampleUsage(), timestamp: Date.now() }
+    await import('../app')
+    await vi.advanceTimersByTimeAsync(100)
+
+    b.state.usageError = 'Request timeout'
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(el('statusText').textContent).toContain('Offline')
+
+    b.state.usageError = null
+    el('refreshBtn').click()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(el('statusText').textContent).toContain('Refreshed')
+
+    // One fetch per 5-minute interval: neither stopped nor doubled up.
+    const before = b.callsFor('fetch_usage_data').length
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(b.callsFor('fetch_usage_data').length - before).toBe(12)
+  })
+
   it('recovers from offline mode via the retry interval and resumes auto-refresh', async () => {
     // The retry/auto-update intervals must be created under fake timers so
     // they can be advanced, so boot the app inside the fake clock.

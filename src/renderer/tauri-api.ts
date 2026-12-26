@@ -11,6 +11,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { PLATFORM, type TBackgroundHue, type TPlatform, type TTheme } from '../shared/constants'
 import type {
   CachedCodexUsageData,
   CachedUsageData,
@@ -41,11 +42,11 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-function detectPlatform(): string {
+function detectPlatform(): TPlatform {
   const ua = navigator.userAgent
-  if (ua.includes('Macintosh') || ua.includes('Mac OS')) return 'darwin'
-  if (ua.includes('Windows')) return 'win32'
-  return 'linux'
+  if (ua.includes('Macintosh') || ua.includes('Mac OS')) return PLATFORM.mac
+  if (ua.includes('Windows')) return PLATFORM.windows
+  return PLATFORM.linux
 }
 
 const api: ElectronAPI = {
@@ -110,11 +111,11 @@ const api: ElectronAPI = {
   setAutoStart: (enabled: boolean) => call<boolean>('set_auto_start', { enabled }),
 
   // Theme settings
-  getTheme: () => call<string>('get_theme'),
-  setTheme: (theme: string) => call<string>('set_theme', { theme }),
-  getBackgroundHue: () => call<string>('get_background_hue'),
-  setBackgroundHue: (backgroundHue: string) =>
-    call<string>('set_background_hue', { backgroundHue }),
+  getTheme: () => call<TTheme>('get_theme'),
+  setTheme: (theme: TTheme) => call<TTheme>('set_theme', { theme }),
+  getBackgroundHue: () => call<TBackgroundHue>('get_background_hue'),
+  setBackgroundHue: (backgroundHue: TBackgroundHue) =>
+    call<TBackgroundHue>('set_background_hue', { backgroundHue }),
 
   // Platform info
   getPlatform: () => call<string>('get_platform'),

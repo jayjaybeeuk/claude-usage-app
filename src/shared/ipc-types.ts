@@ -1,3 +1,5 @@
+import type { TBackgroundHue, TPlatform, TTheme } from './constants'
+
 export interface Credentials {
   sessionKey: string | null
   organizationId: string | null
@@ -74,9 +76,15 @@ export interface UsageTimePeriod {
 export interface ExtraUsage {
   utilization?: number
   resets_at?: string | null
+  /** As sent by the API; false when extra usage is switched off. */
+  is_enabled?: boolean | null
   used_cents?: number
   limit_cents?: number
   balance_cents?: number
+  /** ISO 4217 code for used_cents/limit_cents, when the API reports one. */
+  currency?: string | null
+  /** ISO 4217 code for balance_cents, when the API reports one. */
+  balance_currency?: string | null
 }
 
 export interface UsageData {
@@ -152,11 +160,11 @@ export interface ElectronAPI {
   getAutoStart: () => Promise<boolean>
   setAutoStart: (enabled: boolean) => Promise<boolean>
   // Theme settings
-  getTheme: () => Promise<string>
-  setTheme: (theme: string) => Promise<string>
-  getBackgroundHue: () => Promise<string>
-  setBackgroundHue: (backgroundHue: string) => Promise<string>
-  platform: string
+  getTheme: () => Promise<TTheme>
+  setTheme: (theme: TTheme) => Promise<TTheme>
+  getBackgroundHue: () => Promise<TBackgroundHue>
+  setBackgroundHue: (backgroundHue: TBackgroundHue) => Promise<TBackgroundHue>
+  platform: TPlatform
   // Codex
   getCodexCredentials: () => Promise<CodexCredentials>
   saveCodexCredentials: (credentials: SaveCodexCredentialsPayload) => Promise<boolean>

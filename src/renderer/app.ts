@@ -1,5 +1,14 @@
 import './tauri-api' // installs window.electronAPI — must stay the first import
 import './styles.css'
+import {
+  BACKGROUND_HUE,
+  ERROR_CODE,
+  PLATFORM,
+  THEME,
+  type TBackgroundHue,
+  type TErrorCode,
+  type TTheme,
+} from '../shared/constants'
 import { DEFAULT_REFRESH_MINUTES, MAX_REFRESH_MINUTES, MIN_REFRESH_MINUTES } from '../shared/refresh-interval'
 import type {
   Credentials,
@@ -57,6 +66,19 @@ const WIDGET_HEIGHT_BUFFER = 8
 const DEBUG = new URLSearchParams(window.location.search).has('debug')
 function debugLog(...args: unknown[]): void {
   if (DEBUG) console.log('[Debug]', ...args)
+}
+
+function hasErrorCode(error: unknown, ...codes: TErrorCode[]): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return codes.some((code) => message.includes(code))
+}
+
+// A login that validated but could not be stored needs its own message:
+// retrying with a different key or token will not help.
+function connectErrorMessage(error: unknown, fallback: string): string {
+  return hasErrorCode(error, ERROR_CODE.credentialStoreFailed)
+    ? "Couldn't save your login to the system keychain."
+    : fallback
 }
 
 // Helper to safely get DOM elements with type assertion
@@ -198,6 +220,26 @@ const elements = {
   codexWeeklyUsageRing: getElement<SVGCircleElement>('codexWeeklyUsageRing'),
 }
 
+// The CSP blocks inline styles in markup (style attributes, including ones set
+// through innerHTML, and style elements); only styles set from script, as
+// below, apply. So the markup carries data-* attributes instead.
+
+/** Turn data-initially-hidden into a scripted display:none the UI code can toggle. */
+function hideInitialElements(): void {
+  document.querySelectorAll<HTMLElement>('[data-initially-hidden]').forEach((el) => {
+    el.style.display = 'none'
+    el.removeAttribute('data-initially-hidden')
+  })
+}
+hideInitialElements()
+
+/** Apply the data-width percentages of progress bars rendered via innerHTML. */
+function applyProgressWidths(container: HTMLElement): void {
+  container.querySelectorAll<HTMLElement>('.progress-fill[data-width]').forEach((el) => {
+    el.style.width = `${el.dataset.width}%`
+  })
+}
+
 function clampRefreshMinutes(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_REFRESH_MINUTES
   return Math.min(MAX_REFRESH_MINUTES, Math.max(MIN_REFRESH_MINUTES, Math.round(value)))
@@ -265,7 +307,9 @@ async function fetchExtraOrgsUsage(allowPromotion = true): Promise<void> {
       return
     }
 
+    const requestedAs = credentials
     const orgs = await window.electronAPI.getOrganizations()
+    if (credentials !== requestedAs) return
     const primaryId = credentials.organizationId
     const others = orgs.filter((org) => org.id !== primaryId)
 
@@ -290,6 +334,7 @@ async function fetchExtraOrgsUsage(allowPromotion = true): Promise<void> {
         }
       }),
     )
+    if (credentials !== requestedAs) return
     extraOrgs = results.filter((entry): entry is { org: OrganizationInfo; data: UsageData } => entry !== null)
 
     // A dataless primary org (e.g. an enterprise org that reports no
@@ -328,7 +373,7 @@ function extraOrgRowHTML(label: string, period: UsageTimePeriod | undefined, col
         <div class="usage-section">
             <span class="usage-label">${label}</span>
             <div class="progress-bar">
-                <div class="progress-fill ${colorClass}${levelClass}" style="width: ${utilization}%"></div>
+                <div class="progress-fill ${colorClass}${levelClass}" data-width="${utilization}"></div>
             </div>
             <span class="usage-percentage">${Math.round(utilization)}%</span>
             <div class="timer-container">
@@ -336,7 +381,7 @@ function extraOrgRowHTML(label: string, period: UsageTimePeriod | undefined, col
                 <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                     <circle class="timer-bg" cx="12" cy="12" r="10" />
                     <circle class="timer-progress ${colorClass}" cx="12" cy="12" r="10"
-                        style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                        stroke-dasharray="63" stroke-dashoffset="63" />
                 </svg>
             </div>
         </div>`
@@ -362,6 +407,7 @@ function renderExtraOrgSections(): void {
     })
     .join('')
 
+  applyProgressWidths(container)
   refreshExtraOrgTimers()
 }
 
@@ -401,7 +447,7 @@ async function setRefreshIntervalMinutes(minutes: number): Promise<void> {
 }
 
 // Theme management
-function applyTheme(theme: string): void {
+function applyTheme(theme: TTheme): void {
   document.documentElement.setAttribute('data-theme', theme)
   requestAnimationFrame(() => {
     if (latestUsageData) {
@@ -416,8 +462,8 @@ function applyTheme(theme: string): void {
   })
 }
 
-function applyBackgroundHue(backgroundHue: string): void {
-  if (backgroundHue === 'match') {
+function applyBackgroundHue(backgroundHue: TBackgroundHue): void {
+  if (backgroundHue === BACKGROUND_HUE.match) {
     document.documentElement.removeAttribute('data-background-hue')
     return
   }
@@ -428,28 +474,28 @@ function applyBackgroundHue(backgroundHue: string): void {
 async function loadTheme(): Promise<void> {
   try {
     const savedTheme = await window.electronAPI.getTheme()
-    const theme = savedTheme || 'purple'
+    const theme = savedTheme || THEME.purple
     elements.themeDropdown.value = theme
     applyTheme(theme)
   } catch (error) {
     console.warn('Failed to load theme, using purple as default:', error)
-    applyTheme('purple')
+    applyTheme(THEME.purple)
   }
 }
 
 async function loadBackgroundHue(): Promise<void> {
   try {
     const savedBackgroundHue = await window.electronAPI.getBackgroundHue()
-    const backgroundHue = savedBackgroundHue || 'match'
+    const backgroundHue = savedBackgroundHue || BACKGROUND_HUE.match
     elements.backgroundHueDropdown.value = backgroundHue
     applyBackgroundHue(backgroundHue)
   } catch (error) {
     console.warn('Failed to load background hue, matching theme:', error)
-    applyBackgroundHue('match')
+    applyBackgroundHue(BACKGROUND_HUE.match)
   }
 }
 
-async function setTheme(theme: string): Promise<void> {
+async function setTheme(theme: TTheme): Promise<void> {
   try {
     await window.electronAPI.setTheme(theme)
     applyTheme(theme)
@@ -458,11 +504,11 @@ async function setTheme(theme: string): Promise<void> {
   }
 }
 
-async function setBackgroundHue(backgroundHue: string): Promise<void> {
+async function setBackgroundHue(backgroundHue: TBackgroundHue): Promise<void> {
   try {
     await window.electronAPI.setBackgroundHue(backgroundHue)
     applyBackgroundHue(backgroundHue)
-    applyTheme(elements.themeDropdown.value)
+    applyTheme(elements.themeDropdown.value as TTheme)
   } catch (error) {
     console.error('Failed to save background hue:', error)
   }
@@ -509,9 +555,9 @@ async function setAutoStartEnabled(enabled: boolean): Promise<void> {
 async function init(): Promise<void> {
   // Apply platform-specific CSS class to body
   const platform = window.electronAPI.platform
-  if (platform === 'darwin') {
+  if (platform === PLATFORM.mac) {
     document.body.classList.add('platform-darwin')
-  } else if (platform === 'win32') {
+  } else if (platform === PLATFORM.windows) {
     document.body.classList.add('platform-win32')
   } else {
     document.body.classList.add('platform-linux')
@@ -652,12 +698,12 @@ function setupEventListeners(): void {
 
   // Theme dropdown
   elements.themeDropdown.addEventListener('change', async (event: Event) => {
-    const theme = (event.target as HTMLSelectElement).value
+    const theme = (event.target as HTMLSelectElement).value as TTheme
     await setTheme(theme)
   })
 
   elements.backgroundHueDropdown.addEventListener('change', async (event: Event) => {
-    const backgroundHue = (event.target as HTMLSelectElement).value
+    const backgroundHue = (event.target as HTMLSelectElement).value as TBackgroundHue
     await setBackgroundHue(backgroundHue)
   })
 
@@ -775,8 +821,8 @@ async function handleConnect(): Promise<void> {
   try {
     const result = await window.electronAPI.validateSessionKey(sessionKey)
     if (result.success) {
-      credentials = { sessionKey, organizationId: result.organizationId ?? null }
       await window.electronAPI.saveCredentials({ sessionKey, organizationId: result.organizationId })
+      credentials = { sessionKey, organizationId: result.organizationId ?? null }
       elements.sessionKeyInput.value = ''
       showMainContent()
       await initCodexSection()
@@ -785,8 +831,8 @@ async function handleConnect(): Promise<void> {
     } else {
       elements.sessionKeyError.textContent = result.error || 'Invalid session key'
     }
-  } catch {
-    elements.sessionKeyError.textContent = 'Connection failed. Check your key.'
+  } catch (error) {
+    elements.sessionKeyError.textContent = connectErrorMessage(error, 'Connection failed. Check your key.')
   } finally {
     elements.connectBtn.disabled = false
     elements.connectBtn.textContent = 'Connect'
@@ -811,14 +857,14 @@ async function handleAutoDetect(): Promise<void> {
     const validation = await window.electronAPI.validateSessionKey(result.sessionKey!)
 
     if (validation.success) {
-      credentials = {
-        sessionKey: result.sessionKey!,
-        organizationId: validation.organizationId ?? null,
-      }
       await window.electronAPI.saveCredentials({
         sessionKey: result.sessionKey!,
         organizationId: validation.organizationId,
       })
+      credentials = {
+        sessionKey: result.sessionKey!,
+        organizationId: validation.organizationId ?? null,
+      }
       showMainContent()
       await initCodexSection()
       await refreshAllUsageData()
@@ -827,7 +873,7 @@ async function handleAutoDetect(): Promise<void> {
       elements.autoDetectError.textContent = 'Session invalid. Try again or use Manual →'
     }
   } catch (error) {
-    elements.autoDetectError.textContent = (error as Error).message || 'Login failed'
+    elements.autoDetectError.textContent = connectErrorMessage(error, (error as Error).message || 'Login failed')
   } finally {
     elements.autoDetectBtn.disabled = false
     elements.autoDetectBtn.textContent = 'Log in'
@@ -844,10 +890,18 @@ async function fetchUsageData(): Promise<void> {
     return
   }
 
+  // Logging out or switching account replaces this object; a response that
+  // arrives afterwards belongs to the old login and must be dropped.
+  const requestedAs = credentials
+
   try {
     debugLog('Calling electronAPI.fetchUsageData...')
     const data = await window.electronAPI.fetchUsageData()
+    if (credentials !== requestedAs) return
     debugLog('Received usage data:', data)
+    // Going offline paused auto-refresh; resume it here too, since a manual or
+    // tray refresh can get through before the offline retry does.
+    if (isOffline) startAutoUpdate()
     isOffline = false
     stopOfflineRetry()
     updateUI(data)
@@ -891,15 +945,15 @@ async function fetchUsageData(): Promise<void> {
       renderCodexUsageChart()
     }
   } catch (error) {
+    if (credentials !== requestedAs) return
     console.error('Error fetching usage data:', error)
-    const err = error as Error
-    if (err.message.includes('SessionExpired') || err.message.includes('Unauthorized')) {
+    if (hasErrorCode(error, ERROR_CODE.sessionExpired, ERROR_CODE.unauthorized)) {
       credentials = { sessionKey: null, organizationId: null }
       showLoginRequired()
     } else {
       // Network or API error — try to show cached data
       const cached = await window.electronAPI.getCachedUsage()
-      if (cached) {
+      if (cached && credentials === requestedAs) {
         isOffline = true
         stopAutoUpdate()                            // pause normal refresh while offline
         updateUI(cached.data)
@@ -938,21 +992,32 @@ const EXTRA_ROW_CONFIG: Record<string, ExtraRowConfig> = {
   extra_usage: { label: 'Extra Usage', color: 'extra' },
 }
 
-function buildExtraRows(data: UsageData): number {
-  elements.extraRows.innerHTML = ''
-  let count = 0
-  const formatGBP = (cents: number): string =>
+// Amounts are in GBP unless the API names a currency.
+const DEFAULT_CURRENCY = 'GBP'
+
+function formatMoney(cents: number, currency: string | null | undefined): string {
+  const format = (code: string): string =>
     new Intl.NumberFormat('en-GB', {
       style: 'currency',
-      currency: 'GBP',
+      currency: code,
       minimumFractionDigits: 0,
       maximumFractionDigits: 2,
     }).format(cents / 100)
+  try {
+    return format(currency || DEFAULT_CURRENCY)
+  } catch {
+    return format(DEFAULT_CURRENCY) // malformed currency code
+  }
+}
 
+function buildExtraRows(data: UsageData): number {
+  elements.extraRows.innerHTML = ''
+  let count = 0
   for (const [key, config] of Object.entries(EXTRA_ROW_CONFIG)) {
     const value = data[key] as (UsageTimePeriod & ExtraUsage) | undefined
-    // extra_usage is valid with utilization OR balance_cents (prepaid only)
-    const hasUtilization = value && value.utilization !== undefined
+    // extra_usage is valid with utilization OR balance_cents (prepaid only).
+    // The API sends it with null fields when extra usage is switched off.
+    const hasUtilization = value?.utilization != null && value.is_enabled !== false
     const hasBalance = key === 'extra_usage' && value && value.balance_cents != null
     if (!hasUtilization && !hasBalance) continue
 
@@ -967,15 +1032,15 @@ function buildExtraRows(data: UsageData): number {
       const extraValue = value as ExtraUsage
       // Percentage area → spending amounts
       if (extraValue.used_cents != null && extraValue.limit_cents != null) {
-        const usedAmount = formatGBP(extraValue.used_cents)
-        const limitAmount = formatGBP(extraValue.limit_cents)
+        const usedAmount = formatMoney(extraValue.used_cents, extraValue.currency)
+        const limitAmount = formatMoney(extraValue.limit_cents, extraValue.currency)
         percentageHTML = `<span class="usage-percentage extra-spending">${usedAmount}/${limitAmount}</span>`
       } else {
         percentageHTML = `<span class="usage-percentage">${Math.round(utilization)}%</span>`
       }
       // Timer area → prepaid balance
       if (extraValue.balance_cents != null) {
-        const balanceAmount = formatGBP(extraValue.balance_cents)
+        const balanceAmount = formatMoney(extraValue.balance_cents, extraValue.balance_currency ?? extraValue.currency)
         timerHTML = `
                     <div class="timer-container">
                         <span class="timer-text extra-balance">Bal ${balanceAmount}</span>
@@ -993,7 +1058,7 @@ function buildExtraRows(data: UsageData): number {
                     <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                         <circle class="timer-bg" cx="12" cy="12" r="10" />
                         <circle class="timer-progress ${colorClass}" cx="12" cy="12" r="10"
-                            style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                            stroke-dasharray="63" stroke-dashoffset="63" />
                     </svg>
                 </div>
             `
@@ -1004,11 +1069,12 @@ function buildExtraRows(data: UsageData): number {
     row.innerHTML = `
             <span class="usage-label">${config.label}</span>
             <div class="progress-bar">
-                <div class="progress-fill ${colorClass}" style="width: ${Math.min(utilization, 100)}%"></div>
+                <div class="progress-fill ${colorClass}" data-width="${Math.min(utilization, 100)}"></div>
             </div>
             ${percentageHTML}
             ${timerHTML}
         `
+    applyProgressWidths(row)
 
     // Apply warning/danger classes
     const progressEl = row.querySelector('.progress-fill')
@@ -1328,6 +1394,7 @@ function showLoginRequired(): void {
   elements.sessionKeyError.textContent = ''
   elements.sessionKeyInput.value = ''
   stopAutoUpdate()
+  stopOfflineRetry()
   if (statusInterval) {
     clearInterval(statusInterval)
     statusInterval = null
@@ -1353,6 +1420,8 @@ function showMainContent(): void {
 // Auto-update management
 function startAutoUpdate(): void {
   stopAutoUpdate()
+  // The user may have logged out during the refresh that precedes this.
+  if (!credentials?.sessionKey) return
   updateInterval = setInterval(() => {
     refreshAllUsageData()
   }, refreshIntervalMinutes * 60 * 1000)
@@ -1368,8 +1437,10 @@ function stopAutoUpdate(): void {
 function startOfflineRetry(): void {
   stopOfflineRetry()
   offlineRetryInterval = setInterval(async () => {
+    const requestedAs = credentials
     try {
       const data = await window.electronAPI.fetchUsageData()
+      if (credentials !== requestedAs) return
       // Success — back online
       isOffline = false
       stopOfflineRetry()
@@ -1513,8 +1584,7 @@ async function fetchCodexUsageData(): Promise<void> {
     }
     resizeWidget()
   } catch (error) {
-    const err = error as Error
-    if (err.message.includes('CodexSessionExpired') || err.message.includes('Missing Codex')) {
+    if (hasErrorCode(error, ERROR_CODE.codexSessionExpired, ERROR_CODE.missingCodexCredentials)) {
       codexHasData = false
       showCodexLogin()
     } else {
@@ -1588,7 +1658,7 @@ async function handleCodexAutoDetect(): Promise<void> {
       elements.codexLoginError.textContent = result.error || 'Detection failed'
     }
   } catch (err) {
-    elements.codexLoginError.textContent = (err as Error).message || 'Detection failed'
+    elements.codexLoginError.textContent = connectErrorMessage(err, (err as Error).message || 'Detection failed')
   } finally {
     elements.codexAutoDetectBtn.disabled = false
     elements.codexAutoDetectBtn.textContent = 'Connect'
@@ -1613,8 +1683,8 @@ async function handleCodexManualToken(): Promise<void> {
     if (!codexHasData) {
       elements.codexTokenError.textContent = 'Token saved but fetch failed. Check the token is valid.'
     }
-  } catch {
-    elements.codexTokenError.textContent = 'Failed to connect. Check your token.'
+  } catch (error) {
+    elements.codexTokenError.textContent = connectErrorMessage(error, 'Failed to connect. Check your token.')
   } finally {
     elements.codexSaveBtn.disabled = false
     elements.codexSaveBtn.textContent = 'Save'
@@ -2174,20 +2244,6 @@ function renderCodexPieChart(): void {
   ctx.fillStyle = '#c0c0c0'
   ctx.fillText(`Session: ${Math.round(sessionPct)}% used`, legendX + 12, baseY + 22)
 }
-
-// Add spinning animation for refresh button
-const style = document.createElement('style')
-style.textContent = `
-    @keyframes spin-refresh {
-        from { transform: rotate(0deg); }
-        to { transform: rotate(360deg); }
-    }
-
-    .refresh-btn.spinning svg {
-        animation: spin-refresh 1s linear;
-    }
-`
-document.head.appendChild(style)
 
 // Start the application
 init()

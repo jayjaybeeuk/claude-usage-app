@@ -41,7 +41,7 @@
             </div>
 
             <!-- Login -->
-            <div class="login-container" id="loginContainer" style="display: none;">
+            <div class="login-container" id="loginContainer" data-initially-hidden>
                 <div class="login-content">
                     <div class="login-step1" id="loginStep1">
                         <div class="step-icon">
@@ -61,7 +61,7 @@
                         <button class="next-step-btn" id="nextStepBtn">Manual →</button>
                     </div>
 
-                    <div class="login-step2" id="loginStep2" style="display: none;">
+                    <div class="login-step2" id="loginStep2" data-initially-hidden>
                         <div class="session-key-form">
                             <div class="session-key-header">
                                 <h3>Paste your Session Key</h3>
@@ -84,7 +84,7 @@
             </div>
 
             <!-- No Usage State -->
-            <div class="no-usage-container" id="noUsageContainer" style="display: none;">
+            <div class="no-usage-container" id="noUsageContainer" data-initially-hidden>
                 <div class="no-usage-content">
                     <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -97,7 +97,7 @@
             </div>
 
             <!-- Main Content -->
-            <div class="content" id="mainContent" style="display: none;">
+            <div class="content" id="mainContent" data-initially-hidden>
                 <div class="service-divider claude-divider">
                     <span class="service-divider-label">Claude</span>
                     <span class="service-divider-subtitle">Anthropic Usage</span>
@@ -106,7 +106,7 @@
                 <div class="usage-section">
                     <span class="usage-label">Current Session</span>
                     <div class="progress-bar">
-                        <div class="progress-fill" id="sessionProgress" style="width: 0%"></div>
+                        <div class="progress-fill" id="sessionProgress"></div>
                     </div>
                     <span class="usage-percentage" id="sessionPercentage">0%</span>
                     <div class="timer-container">
@@ -114,10 +114,10 @@
                         <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                             <circle class="timer-bg" cx="12" cy="12" r="10" />
                             <circle class="timer-progress" id="sessionTimer" cx="12" cy="12" r="10"
-                                style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                                stroke-dasharray="63" stroke-dashoffset="63" />
                             <circle class="usage-ring-bg" cx="12" cy="12" r="6" />
                             <circle class="usage-ring session" id="sessionUsageRing" cx="12" cy="12" r="6"
-                                style="stroke-dasharray: 37.7; stroke-dashoffset: 37.7" />
+                                stroke-dasharray="37.7" stroke-dashoffset="37.7" />
                         </svg>
                     </div>
                 </div>
@@ -126,7 +126,7 @@
                 <div class="usage-section">
                     <span class="usage-label">Weekly Limit</span>
                     <div class="progress-bar">
-                        <div class="progress-fill weekly" id="weeklyProgress" style="width: 0%"></div>
+                        <div class="progress-fill weekly" id="weeklyProgress"></div>
                     </div>
                     <span class="usage-percentage" id="weeklyPercentage">0%</span>
                     <div class="timer-container">
@@ -134,19 +134,19 @@
                         <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                             <circle class="timer-bg" cx="12" cy="12" r="10" />
                             <circle class="timer-progress weekly" id="weeklyTimer" cx="12" cy="12" r="10"
-                                style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                                stroke-dasharray="63" stroke-dashoffset="63" />
                             <circle class="usage-ring-bg" cx="12" cy="12" r="6" />
                             <circle class="usage-ring weekly" id="weeklyUsageRing" cx="12" cy="12" r="6"
-                                style="stroke-dasharray: 37.7; stroke-dashoffset: 37.7" />
+                                stroke-dasharray="37.7" stroke-dashoffset="37.7" />
                         </svg>
                     </div>
                 </div>
 
                 <!-- Weekly Sonnet Usage -->
-                <div class="usage-section sonnet-row" id="sonnetRow" style="display: none;">
+                <div class="usage-section sonnet-row" id="sonnetRow" data-initially-hidden>
                     <span class="usage-label">Sonnet (7d)</span>
                     <div class="progress-bar">
-                        <div class="progress-fill weekly" id="sonnetProgress" style="width: 0%"></div>
+                        <div class="progress-fill weekly" id="sonnetProgress"></div>
                     </div>
                     <span class="usage-percentage" id="sonnetPercentage">0%</span>
                     <div class="timer-container">
@@ -154,7 +154,7 @@
                         <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                             <circle class="timer-bg" cx="12" cy="12" r="10" />
                             <circle class="timer-progress weekly" id="sonnetTimer" cx="12" cy="12" r="10"
-                                style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                                stroke-dasharray="63" stroke-dashoffset="63" />
                         </svg>
                     </div>
                 </div>
@@ -180,19 +180,19 @@
                 </div>
 
                 <!-- Usage History Graph -->
-                <div class="graph-section" id="graphSection" style="display: none;">
+                <div class="graph-section" id="graphSection" data-initially-hidden>
                     <div class="chart-subtitle">Agent Usage History</div>
                     <canvas id="usageChart" width="440" height="110"></canvas>
                 </div>
 
                 <!-- Model Breakdown Pie Chart -->
-                <div class="pie-section" id="pieSection" style="display: none;">
+                <div class="pie-section" id="pieSection" data-initially-hidden>
                     <div class="chart-subtitle">Agent Usage Breakdown</div>
                     <canvas id="pieChart" width="440" height="110"></canvas>
                 </div>
 
                 <!-- Expandable Details -->
-                <div class="expand-section" id="expandSection" style="display: none;">
+                <div class="expand-section" id="expandSection" data-initially-hidden>
                     <div id="extraRows"></div>
                 </div>
 
@@ -213,7 +213,7 @@
                         <button class="codex-connect-btn" id="codexAutoDetectBtn">Connect</button>
                         <button class="codex-manual-btn" id="codexManualBtn">Manual →</button>
                     </div>
-                    <div id="codexManualInput" style="display: none;">
+                    <div id="codexManualInput" data-initially-hidden>
                         <div class="codex-token-row">
                             <input type="password" id="codexTokenInput" placeholder="Bearer or session token..." spellcheck="false" autocomplete="off">
                             <button class="codex-save-btn" id="codexSaveBtn">Save</button>
@@ -226,7 +226,7 @@
                 </div>
 
                 <!-- Codex Usage Content -->
-                <div id="codexContent" style="display: none;">
+                <div id="codexContent" data-initially-hidden>
                     <div class="service-divider codex-divider">
                         <span class="service-divider-label">Codex</span>
                         <span class="service-divider-subtitle">OpenAI Usage</span>
@@ -235,7 +235,7 @@
                     <div class="usage-section">
                         <span class="usage-label">Current Session</span>
                         <div class="progress-bar">
-                            <div class="progress-fill codex" id="codexSessionProgress" style="width: 0%"></div>
+                            <div class="progress-fill codex" id="codexSessionProgress"></div>
                         </div>
                         <span class="usage-percentage" id="codexSessionPercentage">0%</span>
                         <div class="timer-container">
@@ -243,10 +243,10 @@
                             <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                                 <circle class="timer-bg" cx="12" cy="12" r="10" />
                                 <circle class="timer-progress codex" id="codexSessionTimer" cx="12" cy="12" r="10"
-                                    style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                                    stroke-dasharray="63" stroke-dashoffset="63" />
                                 <circle class="usage-ring-bg" cx="12" cy="12" r="6" />
                                 <circle class="usage-ring codex" id="codexSessionUsageRing" cx="12" cy="12" r="6"
-                                    style="stroke-dasharray: 37.7; stroke-dashoffset: 37.7" />
+                                    stroke-dasharray="37.7" stroke-dashoffset="37.7" />
                             </svg>
                         </div>
                     </div>
@@ -254,7 +254,7 @@
                     <div class="usage-section">
                         <span class="usage-label">Weekly Limit</span>
                         <div class="progress-bar">
-                            <div class="progress-fill codex-weekly" id="codexWeeklyProgress" style="width: 0%"></div>
+                            <div class="progress-fill codex-weekly" id="codexWeeklyProgress"></div>
                         </div>
                         <span class="usage-percentage" id="codexWeeklyPercentage">0%</span>
                         <div class="timer-container">
@@ -262,10 +262,10 @@
                             <svg class="mini-timer" width="24" height="24" viewBox="0 0 24 24">
                                 <circle class="timer-bg" cx="12" cy="12" r="10" />
                                 <circle class="timer-progress codex-weekly" id="codexWeeklyTimer" cx="12" cy="12" r="10"
-                                    style="stroke-dasharray: 63; stroke-dashoffset: 63" />
+                                    stroke-dasharray="63" stroke-dashoffset="63" />
                                 <circle class="usage-ring-bg" cx="12" cy="12" r="6" />
                                 <circle class="usage-ring codex-weekly" id="codexWeeklyUsageRing" cx="12" cy="12" r="6"
-                                    style="stroke-dasharray: 37.7; stroke-dashoffset: 37.7" />
+                                    stroke-dasharray="37.7" stroke-dashoffset="37.7" />
                             </svg>
                         </div>
                     </div>
@@ -288,12 +288,12 @@
                         </div>
                     </div>
 
-                    <div class="graph-section codex-graph-section" id="codexGraphSection" style="display: none;">
+                    <div class="graph-section codex-graph-section" id="codexGraphSection" data-initially-hidden>
                         <div class="chart-subtitle">Codex Usage History</div>
                         <canvas id="codexUsageChart" width="440" height="140"></canvas>
                     </div>
 
-                    <div class="pie-section codex-pie-section" id="codexPieSection" style="display: none;">
+                    <div class="pie-section codex-pie-section" id="codexPieSection" data-initially-hidden>
                         <div class="chart-subtitle">Codex Usage Breakdown</div>
                         <canvas id="codexPieChart" width="440" height="140"></canvas>
                     </div>
@@ -302,7 +302,7 @@
             </div>
 
             <!-- Settings Overlay -->
-            <div class="settings-overlay" id="settingsOverlay" style="display: none;">
+            <div class="settings-overlay" id="settingsOverlay" data-initially-hidden>
                 <div class="settings-content" id="settingsContent">
                     <button class="icon-close-settings-btn" id="closeSettingsBtn" title="Close">×</button>
                     <p class="disclaimer">
@@ -320,7 +320,7 @@
                         <div class="settings-hint">1–20 minutes</div>
                     </div>
 
-                    <div class="settings-section auto-start-section" id="autoStartSection" style="display: none;">
+                    <div class="settings-section auto-start-section" id="autoStartSection" data-initially-hidden>
                         <div class="settings-label-row">
                             <span class="settings-label">Start with system</span>
                             <label class="toggle-switch">

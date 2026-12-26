@@ -92,13 +92,23 @@ fn build_auth_attempts(preferred_cookie_name: Option<&str>) -> Vec<CodexAuth> {
     attempts
 }
 
+/// A 403 that is not JSON comes from the bot protection in front of the API
+/// (an HTML challenge page), so it says nothing about the token.
+fn is_bot_block(status: u16, content_type: Option<&str>) -> bool {
+    status == 403 && !content_type.is_some_and(|ct| ct.contains("json"))
+}
+
 /// Try each auth mechanism until one is not rejected with 401/403.
+/// `CodexSessionExpired` makes the caller discard the token, so it is only
+/// returned when the first attempt (the mechanism that last worked, or bearer)
+/// was turned down by the API itself rather than by bot protection.
 /// Returns the raw JSON body and the auth mechanism that worked.
 async fn fetch_codex_usage_response(
     access_token: &str,
     preferred_cookie_name: Option<&str>,
 ) -> Result<(Value, CodexAuth), String> {
     let token = normalize_bearer_token(access_token);
+    let mut first_rejection_was_block = None;
 
     for attempt in build_auth_attempts(preferred_cookie_name) {
         let mut req = http_client()
@@ -125,6 +135,11 @@ async fn fetch_codex_usage_response(
         }
 
         if status == 401 || status == 403 {
+            let content_type = response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok());
+            first_rejection_was_block.get_or_insert(is_bot_block(status, content_type));
             continue;
         }
 
@@ -139,6 +154,9 @@ async fn fetch_codex_usage_response(
         return Ok((body, attempt));
     }
 
+    if first_rejection_was_block == Some(true) {
+        return Err("CodexUsageFetchFailed:403 (blocked by bot protection)".into());
+    }
     Err("CodexSessionExpired".into())
 }
 
@@ -347,9 +365,9 @@ pub fn save_codex_credentials(
     if token.is_empty() {
         return Err("Missing Codex credentials".into());
     }
-    settings::set(&app, "codexAccessToken", json!(token));
+    settings::set_credential(&app, "codexAccessToken", &token)?;
     match cookie_name {
-        Some(name) => settings::set(&app, "codexCookieName", json!(name)),
+        Some(name) => settings::set_credential(&app, "codexCookieName", &name)?,
         None => settings::delete(&app, "codexCookieName"),
     }
     Ok(true)
@@ -460,7 +478,6 @@ pub async fn detect_codex_token(app: AppHandle) -> DetectCodexResult {
                 let name = cookie.name().to_string();
                 let value = cookie.value().to_string();
                 debug_log!("Captured Codex session cookie: {name} {:?}", cookie.domain());
-                settings::set(&app, "codexCookieName", json!(name));
                 let _ = win.destroy();
                 return DetectCodexResult {
                     success: true,
@@ -482,7 +499,8 @@ pub async fn fetch_codex_usage(app: AppHandle) -> Result<Value, String> {
     match fetch_codex_usage_response(&access_token, preferred_cookie_name.as_deref()).await {
         Ok((raw, auth)) => {
             if let CodexAuth::Cookie(name) = &auth {
-                settings::set(&app, "codexCookieName", json!(name));
+                // Only an optimisation: without it the next fetch probes again.
+                let _ = settings::set_credential(&app, "codexCookieName", name);
             }
 
             if settings::debug_enabled() {
@@ -531,6 +549,14 @@ mod tests {
         assert_eq!(normalize_bearer_token("  Bearer abc  "), "abc");
         assert_eq!(normalize_bearer_token("bearer abc"), "abc");
         assert_eq!(normalize_bearer_token("BEARER  abc"), "abc");
+    }
+
+    #[test]
+    fn bot_protection_is_not_a_token_rejection() {
+        assert!(is_bot_block(403, Some("text/html; charset=UTF-8")));
+        assert!(is_bot_block(403, None));
+        assert!(!is_bot_block(403, Some("application/json")));
+        assert!(!is_bot_block(401, Some("text/html")));
     }
 
     #[test]

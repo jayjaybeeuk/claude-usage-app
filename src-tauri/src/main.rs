@@ -9,7 +9,7 @@ mod settings;
 mod state;
 mod tray;
 
-use tauri::{LogicalPosition, Manager, WindowEvent};
+use tauri::{Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::state::AppState;
@@ -78,20 +78,15 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            settings::migrate_plaintext_credentials(&handle);
+
             // Menu bar widget: no dock icon / app switcher entry on macOS.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             if let Some(win) = app.get_webview_window("main") {
                 // Restore saved position before first paint.
-                if let Some(pos) = settings::get(&handle, "windowPosition") {
-                    if let (Some(x), Some(y)) = (
-                        pos.get("x").and_then(|v| v.as_f64()),
-                        pos.get("y").and_then(|v| v.as_f64()),
-                    ) {
-                        let _ = win.set_position(LogicalPosition::new(x, y));
-                    }
-                }
+                commands::restore_window_position(&handle, &win);
                 let _ = win.show();
             }
 

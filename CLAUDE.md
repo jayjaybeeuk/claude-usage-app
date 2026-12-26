@@ -27,6 +27,7 @@ src/
 │   └── styles.css       # Styling
 └── shared/              # Types/constants used across renderer modules
     ├── ipc-types.ts     # TypeScript interfaces (Credentials, UsageData, ElectronAPI)
+    ├── constants.ts     # `as const` platforms, themes, hues, Rust error codes
     └── refresh-interval.ts  # Clamp constants — mirrored in src-tauri/src/commands.rs
 ```
 
@@ -76,10 +77,13 @@ Rust-only iteration: `cd src-tauri && cargo check`.
 
 ## Key Patterns
 
-- **Cloudflare bypass**: `fetch_via_window.rs` maintains a persistent hidden worker webview window (`api-fetch-worker`) at `https://claude.ai/robots.txt` and dispatches requests via same-origin `window.fetch()` inside that context. Responses are reported back through `report_fetch_result` (`capabilities/remote-fetch.json` allows this IPC from `https://claude.ai` pages in `api-fetch-*` windows). This avoids heavy OS window/process churn on each poll. Detects blocked responses ("Just a moment", HTML content). Do NOT replace with plain Rust HTTP clients — Cloudflare blocks non-browser TLS fingerprints.
+- **Cloudflare bypass**: `fetch_via_window.rs` maintains a persistent hidden worker webview window (`api-fetch-worker-N`; a hung one is discarded and replaced under a new label) at `https://claude.ai/robots.txt` and dispatches requests via same-origin `window.fetch()` inside that context. Responses are reported back through `report_fetch_result` (`capabilities/remote-fetch.json` allows this IPC from `https://claude.ai` pages in `api-fetch-*` windows). This avoids heavy OS window/process churn on each poll. Detects blocked responses ("Just a moment", HTML content) and reports the HTTP status. Do NOT replace with plain Rust HTTP clients — Cloudflare blocks non-browser TLS fingerprints.
 - **Cookie planting**: There is no cross-platform set-cookie API in Tauri, so `claude.rs::ensure_session_cookie` loads a claude.ai-origin page hidden and sets `document.cookie` (not HttpOnly, which the server doesn't require inbound). Login-window cookies persist naturally in the shared webview data store.
 - **Login capture**: `detect_session_key` opens a visible webview window at claude.ai/login and polls `cookies_for_url` for the `sessionKey` cookie. Embedded in-app login is blocked by Cloudflare — keep the separate-window flow.
-- **Credential storage**: `tauri-plugin-store` JSON file (`settings.json` in app data dir), same key names as the old electron-store schema.
+- **Credential storage**: session key, org id and Codex token live in the OS credential store via `keyring` (`KEYRING_KEYS` in `settings.rs`); everything else is in the `tauri-plugin-store` JSON file (`settings.json` in app data dir), same key names as the old electron-store schema. Plain-text credentials left by older versions are moved to the keyring at startup.
+- **No inline styles**: the CSP drops `style="..."` attributes (also via `innerHTML`) and `<style>` tags in every build, and the tests' happy-dom does not enforce it. Use `styles.css`, SVG attributes, or `el.style` from script; `data-initially-hidden` hides an element until `app.ts` runs.
+- **Releases**: every push to main runs `release.yml`, which calls `test.yml` first and only then bumps the version, tags, builds and publishes. The `build-*.yml` workflows are manual only.
+- **Usage errors**: claude.ai reports failures as JSON with an `error` object, so usage payloads go through `check_usage_payload`. Only session problems (`requires_login`) may clear stored credentials; outages (5xx/429, timeouts) must not.
 - **Parallel API fetching**: `tokio::join!` for usage, overage limit, and prepaid credits endpoints (usage required, others optional).
 - **Single instance**: `tauri-plugin-single-instance` (registered first) focuses the existing widget.
 - **Platform-aware**: macOS uses `windowEffects` vibrancy, `ActivationPolicy::Accessory` (no dock icon), template tray images, tray title text. `macOSPrivateApi` is required for the transparent window.

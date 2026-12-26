@@ -60,6 +60,50 @@ pub fn flush_window_position(app: &AppHandle) {
     }
 }
 
+/// Logical-pixel rectangle: x, y, width, height.
+type Rect = (f64, f64, f64, f64);
+
+/// Whether enough of the title bar would be on some monitor to grab and drag.
+fn title_bar_reachable(x: f64, y: f64, monitors: &[Rect]) -> bool {
+    const TITLE_BAR_HEIGHT: f64 = 36.0;
+    const MIN_WIDTH: f64 = 80.0;
+    const MIN_HEIGHT: f64 = 20.0;
+    monitors.iter().any(|&(mx, my, mw, mh)| {
+        let width = (x + WIDGET_WIDTH).min(mx + mw) - x.max(mx);
+        let height = (y + TITLE_BAR_HEIGHT).min(my + mh) - y.max(my);
+        width >= MIN_WIDTH && height >= MIN_HEIGHT
+    })
+}
+
+/// Move the widget to its saved position, unless that is no longer on any
+/// connected screen (e.g. an unplugged monitor), in which case centre it.
+pub fn restore_window_position(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let Some(pos) = settings::get(app, "windowPosition") else { return };
+    let (Some(x), Some(y)) = (
+        pos.get("x").and_then(|v| v.as_f64()),
+        pos.get("y").and_then(|v| v.as_f64()),
+    ) else {
+        return;
+    };
+    let monitors: Vec<Rect> = win
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let pos = m.position().to_logical::<f64>(m.scale_factor());
+            let size = m.size().to_logical::<f64>(m.scale_factor());
+            (pos.x, pos.y, size.width, size.height)
+        })
+        .collect();
+    // An empty list means the monitors could not be queried: trust the setting.
+    if monitors.is_empty() || title_bar_reachable(x, y, &monitors) {
+        let _ = win.set_position(LogicalPosition::new(x, y));
+    } else {
+        debug_log!("Saved window position ({x}, {y}) is off-screen, centering");
+        let _ = win.center();
+    }
+}
+
 #[tauri::command]
 pub fn minimize_window(app: AppHandle) {
     flush_window_position(&app);
@@ -246,6 +290,22 @@ pub fn set_auto_start(app: AppHandle, enabled: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn off_screen_positions_are_detected() {
+        let laptop = (0.0, 0.0, 1512.0, 982.0);
+        let external = (1512.0, -200.0, 2560.0, 1440.0);
+        assert!(title_bar_reachable(100.0, 100.0, &[laptop]));
+        assert!(title_bar_reachable(2776.0, 54.0, &[laptop, external]));
+        // The external monitor was unplugged
+        assert!(!title_bar_reachable(2776.0, 54.0, &[laptop]));
+        // Windows parks minimised windows here
+        assert!(!title_bar_reachable(-32000.0, -32000.0, &[laptop]));
+        // Partly off the edge is fine while it can still be grabbed
+        assert!(title_bar_reachable(-300.0, 10.0, &[laptop]));
+        assert!(!title_bar_reachable(-460.0, 10.0, &[laptop]));
+        assert!(!title_bar_reachable(100.0, 975.0, &[laptop]));
+    }
 
     #[test]
     fn clamps_refresh_minutes_into_range() {

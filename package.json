@@ -41,22 +41,16 @@
     "npm": ">=10.0.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.11.4",
-    "@types/node": "^25.2.3",
-    "@vitest/coverage-v8": "^4.1.10",
-    "happy-dom": "^20.10.6",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "happy-dom": "^21.0.4",
     "husky": "^9.1.7",
-    "typescript": "^5.9.3",
-    "vite": "^7.3.1",
-    "vitest": "^4.1.10"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.11.1"
-  },
-  "optionalDependencies": {
-    "@rollup/rollup-darwin-arm64": "^4.0.0",
-    "@rollup/rollup-darwin-x64": "^4.0.0",
-    "@rollup/rollup-linux-x64-gnu": "^4.0.0",
-    "@rollup/rollup-win32-x64-msvc": "^4.0.0"
+    "@tauri-apps/api": "^2.13.0"
   }
 }
