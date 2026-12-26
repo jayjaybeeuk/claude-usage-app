@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use crate::debug_log;
 use crate::fetch_via_window::{fetch_body_via_window, fetch_via_window, CLAUDE_COOKIE_PAGE};
 use crate::settings;
+use crate::tray;
 
 const LOGIN_WINDOW_LABEL: &str = "login-claude";
 
@@ -103,7 +104,7 @@ pub async fn ensure_session_cookie(app: &AppHandle, session_key: &str) {
 /// store has no per-cookie delete API, so browsing data is cleared wholesale.
 /// (The renderer keeps no localStorage and Codex auth is header-based from
 /// the Rust side, so nothing else depends on webview storage.)
-pub fn clear_webview_session(app: &AppHandle) {
+fn clear_webview_session(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         if let Err(e) = win.clear_all_browsing_data() {
             debug_log!("clear_all_browsing_data failed: {e}");
@@ -127,20 +128,27 @@ pub async fn save_credentials(
     session_key: String,
     organization_id: Option<String>,
 ) -> Result<bool, String> {
-    settings::set(&app, "sessionKey", json!(session_key));
+    settings::set_credential(&app, "sessionKey", &session_key)?;
     if let Some(org) = organization_id {
-        settings::set(&app, "organizationId", json!(org));
+        settings::set_credential(&app, "organizationId", &org)?;
     }
     ensure_session_cookie(&app, &session_key).await;
     Ok(true)
 }
 
+/// Forget the Claude login everywhere it is held: credential store, org list,
+/// webview cookies and the usage figures in the tray.
+pub fn end_session(app: &AppHandle) {
+    settings::delete(app, "sessionKey");
+    settings::delete(app, "organizationId");
+    settings::delete(app, "organizations");
+    clear_webview_session(app);
+    tray::clear_tray_stats(app);
+}
+
 #[tauri::command]
 pub fn delete_credentials(app: AppHandle) -> bool {
-    settings::delete(&app, "sessionKey");
-    settings::delete(&app, "organizationId");
-    settings::delete(&app, "organizations");
-    clear_webview_session(&app);
+    end_session(&app);
     true
 }
 
@@ -163,23 +171,67 @@ pub async fn get_organizations(app: AppHandle) -> Result<Vec<OrgInfo>, String> {
     Ok(orgs)
 }
 
+const SESSION_EXPIRED: &str = "SessionExpired";
+const USAGE_FORBIDDEN: &str = "UsageForbidden";
+
+/// claude.ai reports failures as `{"type":"error","error":{...}}`, which is
+/// valid JSON and would otherwise pass for a usage payload with no usage in it.
+/// An invalid session and an org that denies usage access are both
+/// `permission_error`; only `details.error_code` tells them apart
+/// (e.g. "account_session_invalid").
+fn check_usage_payload(value: Value) -> Result<Value, String> {
+    if !value.is_object() {
+        return Err(format!("InvalidJSON: {value}"));
+    }
+    let Some(error) = value.get("error").filter(|e| !e.is_null()) else {
+        return Ok(value);
+    };
+    let kind = error.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+    let message = error
+        .get("message")
+        .or(Some(error))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let code = error
+        .pointer("/details/error_code")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+
+    if kind == "authentication_error"
+        || code.contains("session")
+        || message == "Invalid authorization"
+        || message == "Unauthorized"
+    {
+        Err(SESSION_EXPIRED.into())
+    } else if kind == "permission_error" {
+        Err(USAGE_FORBIDDEN.into())
+    } else {
+        Err(format!("ApiError: {kind}: {message}"))
+    }
+}
+
+/// Whether a failed usage fetch means the user has to log in again. Timeouts,
+/// rate limits and server errors do not: the stored session is still good.
+fn requires_login(error: &str) -> bool {
+    [SESSION_EXPIRED, "CloudflareBlocked", "CloudflareChallenge", "UnexpectedHTML"]
+        .iter()
+        .any(|prefix| error.starts_with(prefix))
+}
+
 /// Usage for a single (secondary) organization. Errors are returned as-is;
 /// the renderer treats a failing secondary org as "hide that section" rather
 /// than a session problem.
 #[tauri::command]
 pub async fn fetch_usage_for_org(app: AppHandle, organization_id: String) -> Result<Value, String> {
     let url = format!("https://claude.ai/api/organizations/{organization_id}/usage");
-    fetch_via_window(&app, &url, None, 30000).await
+    check_usage_payload(fetch_via_window(&app, &url, None, 30000).await?)
 }
 
 /// Validate a sessionKey by planting it as a cookie and fetching the
 /// organizations list through a hidden webview window.
 #[tauri::command]
 pub async fn validate_session_key(app: AppHandle, session_key: String) -> ValidationResult {
-    debug_log!(
-        "Validating session key: {}...",
-        session_key.chars().take(20).collect::<String>()
-    );
+    debug_log!("Validating session key");
     let cookie = session_cookie_string(&session_key);
     match fetch_via_window(
         &app,
@@ -355,12 +407,16 @@ fn normalize_extra_usage(source: Option<&Value>) -> Option<Value> {
         _ => return None,
     };
 
-    Some(json!({
+    let mut result = json!({
         "utilization": utilization.unwrap_or((used / limit) * 100.0),
         "resets_at": null,
         "used_cents": used,
         "limit_cents": limit,
-    }))
+    });
+    if let Some(currency) = src.get("currency").filter(|c| c.is_string()) {
+        result["currency"] = currency.clone();
+    }
+    Some(result)
 }
 
 fn merge_into_extra_usage(data: &mut Value, patch: &Value) {
@@ -392,7 +448,7 @@ fn debug_log_to_renderer(app: &AppHandle, label: &str, data: &Value) {
 
 #[tauri::command]
 pub async fn fetch_usage_data(app: AppHandle) -> Result<Value, String> {
-    let _session_key =
+    let session_key =
         settings::get_string(&app, "sessionKey").ok_or_else(|| "Missing credentials".to_string())?;
     let organization_id = settings::get_string(&app, "organizationId")
         .ok_or_else(|| "Missing credentials".to_string())?;
@@ -404,34 +460,34 @@ pub async fn fetch_usage_data(app: AppHandle) -> Result<Value, String> {
         format!("https://claude.ai/api/organizations/{organization_id}/prepaid/credits");
 
     // Fetch all endpoints in parallel. Usage is required; overage and prepaid
-    // are optional.
+    // are optional. The cookie is re-planted each time so that one the webview
+    // dropped (WebKit expires script-set cookies early) or has not received yet
+    // at startup is not mistaken for an expired session.
+    let cookie = session_cookie_string(&session_key);
     let (usage_result, overage_result, prepaid_result) = tokio::join!(
-        fetch_via_window(&app, &usage_url, None, 30000),
-        fetch_via_window(&app, &overage_url, None, 30000),
-        fetch_via_window(&app, &prepaid_url, None, 30000),
+        fetch_via_window(&app, &usage_url, Some(&cookie), 30000),
+        fetch_via_window(&app, &overage_url, Some(&cookie), 30000),
+        fetch_via_window(&app, &prepaid_url, Some(&cookie), 30000),
     );
 
-    let mut data = match usage_result {
+    let mut data = match usage_result.and_then(check_usage_payload) {
         Ok(v) => v,
+        // The session works but this org does not expose usage. Report it as
+        // "no usage" (uncached) so the renderer can switch to an org that does.
+        Err(e) if e == USAGE_FORBIDDEN => return Ok(json!({})),
         Err(e) => {
             debug_log!("API request failed: {e}");
-            let is_blocked = e.starts_with("CloudflareBlocked")
-                || e.starts_with("CloudflareChallenge")
-                || e.starts_with("UnexpectedHTML");
-            if is_blocked {
-                settings::delete(&app, "sessionKey");
-                settings::delete(&app, "organizationId");
-                clear_webview_session(&app);
-                let _ = app.emit("session-expired", ());
-                return Err("SessionExpired".into());
+            if requires_login(&e) {
+                // Unless the user logged out or in again while this was in flight.
+                if settings::get_string(&app, "sessionKey").as_deref() == Some(&session_key) {
+                    end_session(&app);
+                    let _ = app.emit("session-expired", ());
+                }
+                return Err(SESSION_EXPIRED.into());
             }
             return Err(e);
         }
     };
-
-    if !data.is_object() {
-        return Err(format!("InvalidJSON: {}", data));
-    }
 
     debug_log_to_renderer(&app, "Raw usage API response:", &data);
 
@@ -466,7 +522,11 @@ pub async fn fetch_usage_data(app: AppHandle) -> Result<Value, String> {
         Ok(prepaid) => {
             debug_log_to_renderer(&app, "Raw prepaid API response:", &prepaid);
             if let Some(amount) = prepaid.get("amount").and_then(|v| v.as_f64()) {
-                merge_into_extra_usage(&mut data, &json!({ "balance_cents": amount }));
+                let mut patch = json!({ "balance_cents": amount });
+                if let Some(currency) = prepaid.get("currency").filter(|c| c.is_string()) {
+                    patch["balance_currency"] = currency.clone();
+                }
+                merge_into_extra_usage(&mut data, &patch);
             }
         }
         Err(e) => debug_log!("Prepaid fetch skipped or failed: {e}"),
@@ -505,6 +565,45 @@ mod tests {
 
         assert!(extract_org_infos(&json!({ "error": "nope" })).is_empty());
         assert!(extract_org_infos(&json!([])).is_empty());
+    }
+
+    #[test]
+    fn invalid_session_response_is_not_usage_data() {
+        // Verbatim shape returned by claude.ai for a dead session
+        let dead = json!({
+            "type": "error",
+            "error": {
+                "type": "permission_error",
+                "message": "Invalid authorization",
+                "details": { "error_visibility": "user_facing", "error_code": "account_session_invalid" }
+            }
+        });
+        assert_eq!(check_usage_payload(dead).unwrap_err(), SESSION_EXPIRED);
+        let auth = json!({ "error": { "type": "authentication_error", "message": "nope" } });
+        assert_eq!(check_usage_payload(auth).unwrap_err(), SESSION_EXPIRED);
+        assert_eq!(check_usage_payload(json!({ "error": "Unauthorized" })).unwrap_err(), SESSION_EXPIRED);
+    }
+
+    #[test]
+    fn other_api_errors_keep_the_session() {
+        let forbidden = json!({ "error": { "type": "permission_error", "message": "No access to usage" } });
+        assert_eq!(check_usage_payload(forbidden).unwrap_err(), USAGE_FORBIDDEN);
+        let err = check_usage_payload(json!({ "error": { "type": "api_error", "message": "oops" } })).unwrap_err();
+        assert_eq!(err, "ApiError: api_error: oops");
+        assert!(!requires_login(&err));
+        assert!(check_usage_payload(json!([1])).is_err());
+
+        let usage = json!({ "five_hour": { "utilization": 1 }, "error": null });
+        assert_eq!(check_usage_payload(usage.clone()).unwrap(), usage);
+    }
+
+    #[test]
+    fn only_session_problems_require_login() {
+        assert!(requires_login(SESSION_EXPIRED));
+        assert!(requires_login("CloudflareBlocked: Just a moment"));
+        assert!(requires_login("UnexpectedHTML: <html>"));
+        assert!(!requires_login("HttpError:502: <html>"));
+        assert!(!requires_login("Request timeout"));
     }
 
     #[test]
@@ -547,6 +646,14 @@ mod tests {
         assert_eq!(result["used_cents"], json!(500.0));
         assert_eq!(result["limit_cents"], json!(5000.0));
         assert_eq!(result["resets_at"], Value::Null);
+    }
+
+    #[test]
+    fn keeps_the_billing_currency_when_reported() {
+        let source = json!({ "monthly_limit": 5000, "used_credits": 500, "currency": "USD" });
+        assert_eq!(normalize_extra_usage(Some(&source)).unwrap()["currency"], json!("USD"));
+        let source = json!({ "monthly_limit": 5000, "used_credits": 500, "currency": null });
+        assert!(normalize_extra_usage(Some(&source)).unwrap().get("currency").is_none());
     }
 
     #[test]

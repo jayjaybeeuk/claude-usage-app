@@ -1,8 +1,7 @@
 name: Build macOS (DMG + ZIP)
 
+# Manual builds of any branch. Pushes to main are built by release.yml.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -11,10 +10,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22.12"
 
@@ -43,14 +42,14 @@ jobs:
             "src-tauri/target/release/bundle/macos/Agent-Usage_aarch64_macos.zip"
 
       - name: Upload DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Claude-Usage-App-DMG
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
       - name: Upload ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Claude-Usage-App-macOS-ZIP
           path: src-tauri/target/release/bundle/macos/*.zip

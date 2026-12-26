@@ -32,6 +32,31 @@ describe('usage data handling', () => {
     expect(b.callsFor('resize_window').length).toBeGreaterThan(resizesBefore)
   })
 
+  it.each([
+    ['USD', 'US$5/US$50'],
+    ['EUR', '€5/€50'],
+    ['not a code', '£5/£50'],
+    [null, '£5/£50'],
+  ])('shows extra usage in the billing currency (%s)', async (currency, expected) => {
+    const usage = sampleUsage()
+    usage.extra_usage = { utilization: 10, used_cents: 500, limit_cents: 5000, currency }
+    await bootWithUsage(usage)
+    await flush(50)
+    expect(el('extraRows').textContent).toContain(expected)
+  })
+
+  it.each([
+    { is_enabled: false, monthly_limit: null, used_credits: null, utilization: null },
+    { is_enabled: false, utilization: 0 },
+  ])('has no extra usage row when it is switched off (%o)', async (extraUsage) => {
+    const usage = sampleUsage()
+    usage.extra_usage = extraUsage
+    await bootWithUsage(usage)
+    await flush(50)
+    expect(el('extraRows').textContent).toContain('Opus (7d)')
+    expect(el('extraRows').textContent).not.toContain('Extra Usage')
+  })
+
   it('hides the extras toggle when no extra data is present', async () => {
     await bootWithUsage({
       five_hour: { utilization: 5, resets_at: futureIso(1) },

@@ -261,10 +261,10 @@ The `sessionKey` (a bearer token for Claude.ai) is stored in two places:
 
 | Location                                                                     | Purpose                                          | Cleared on logout? |
 | ---------------------------------------------------------------------------- | ------------------------------------------------ | ------------------ |
-| `settings.json` in the app data dir (e.g. `~/Library/Application Support/com.claudeusage.widget/`) | Persists credentials between app restarts | Yes                |
+| OS credential store (Keychain on macOS, Credential Manager on Windows, Secret Service on Linux) | Persists credentials between app restarts | Yes |
 | OS webview cookie store (`.claude.ai` domain, `secure`)                      | Used by hidden webview windows for API requests  | Yes                |
 
-Credentials are stored as plain JSON readable only by your OS user account (the old Electron build's "encryption" used a key embedded in the app, which offered equivalent practical protection). For shared machines, always log out when finished.
+Versions before keychain support kept credentials as plain JSON in `settings.json`; the app moves them to the credential store on startup. For shared machines, always log out when finished.
 
 ## Technical Details
 
@@ -273,7 +273,7 @@ Credentials are stored as plain JSON readable only by your OS user account (the 
 - Tauri v2 (Rust backend, OS webview UI)
 - TypeScript (renderer)
 - Vite (renderer bundling)
-- tauri-plugin-store for local credential storage
+- keyring for credential storage, tauri-plugin-store for settings
 
 **API Endpoint:**
 

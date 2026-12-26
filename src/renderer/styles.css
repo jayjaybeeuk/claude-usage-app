@@ -277,6 +277,20 @@ body.platform-darwin .title-bar {
     display: block;
 }
 
+.refresh-btn.spinning svg {
+    animation: spin-refresh 1s linear;
+}
+
+@keyframes spin-refresh {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+/* Hidden until app.ts takes over their display (see hideInitialElements) */
+[data-initially-hidden] {
+    display: none !important;
+}
+
 .close-btn:hover {
     background: #e74c3c;
     color: white;
@@ -717,6 +731,7 @@ body.platform-darwin .title-bar {
 }
 
 .progress-fill {
+    width: 0;
     height: 100%;
     background: linear-gradient(90deg, var(--primary) 0%, var(--primary-light) 100%);
     border-radius: 3px;

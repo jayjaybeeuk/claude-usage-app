@@ -81,6 +81,19 @@ describe('app startup and login flows', () => {
     expect(el('sessionKeyError').textContent).toBe('Connection failed. Check your key.')
   })
 
+  it('stays logged out when the credential store rejects the login', async () => {
+    const b = await bootApp()
+    b.state.validateResult = { success: true, organizationId: 'org' }
+    b.state.usageData = sampleUsage()
+    b.state.errors.save_credentials = 'CredentialStoreFailed: no secret service'
+    ;(el('sessionKeyInput') as HTMLInputElement).value = 'sk-good'
+    click('connectBtn')
+    await flush(40)
+    expect(el('sessionKeyError').textContent).toBe("Couldn't save your login to the system keychain.")
+    expect(el('mainContent').style.display).toBe('none')
+    expect(b.callsFor('fetch_usage_data').length).toBe(0)
+  })
+
   it('handles browser auto-detect login success', async () => {
     const b = await bootApp()
     b.state.detectResult = { success: true, sessionKey: 'sk-detected' }

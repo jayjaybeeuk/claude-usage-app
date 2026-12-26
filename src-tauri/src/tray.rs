@@ -6,7 +6,6 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::claude;
 use crate::commands;
-use crate::settings;
 use crate::state::{AppState, TrayStats};
 
 pub const TRAY_ID: &str = "main-tray";
@@ -116,12 +115,8 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             let _ = app.emit("refresh-usage", ());
         }
         "logout" => {
-            settings::delete(app, "sessionKey");
-            settings::delete(app, "organizationId");
-            claude::clear_webview_session(app);
+            claude::end_session(app);
             let _ = app.emit("session-expired", ());
-            *app.state::<AppState>().tray_stats.lock().unwrap() = None;
-            update_tray(app);
         }
         "exit" => {
             commands::flush_window_position(app);
@@ -135,8 +130,7 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = build_menu(app, None)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(tray_icon())
-        .icon_as_template(true)
+        .icon_templated(tray_icon())
         .tooltip("Agent Usage")
         .menu(&menu)
         .on_menu_event(handle_menu_event);
@@ -168,7 +162,13 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn update_tray(app: &AppHandle) {
+/// Drop the usage figures from the tray, e.g. after logout.
+pub fn clear_tray_stats(app: &AppHandle) {
+    *app.state::<AppState>().tray_stats.lock().unwrap() = None;
+    update_tray(app);
+}
+
+fn update_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let stats = app.state::<AppState>().tray_stats.lock().unwrap().clone();
 

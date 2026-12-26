@@ -1,8 +1,7 @@
 name: Build Linux (AppImage)
 
+# Manual builds of any branch. Pushes to main are built by release.yml.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -11,10 +10,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22.12"
 
@@ -49,14 +48,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Claude-Usage-App-AppImage
           path: src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
 
       - name: Upload deb package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Claude-Usage-App-Deb
           path: src-tauri/target/release/bundle/deb/*.deb

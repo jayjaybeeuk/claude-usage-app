@@ -26,13 +26,29 @@ fn is_keyring_key(key: &str) -> bool {
     KEYRING_KEYS.contains(&key)
 }
 
+fn keyring_account(app: &AppHandle, key: &str) -> String {
+    format!("{}-{}", app.config().identifier, key)
+}
+
+/// Entry for `key`, or None when the platform credential store is unavailable
+/// (e.g. Linux without a Secret Service provider).
+fn keyring_entry(app: &AppHandle, key: &str) -> Option<Entry> {
+    match Entry::new(KEYRING_SERVICE, &keyring_account(app, key)) {
+        Ok(entry) => Some(entry),
+        Err(e) => {
+            eprintln!("Failed to open keyring entry for {}: {}", key, e);
+            None
+        }
+    }
+}
+
 /// Get value from keyring (decrypted)
 fn get_from_keyring(app: &AppHandle, key: &str) -> Option<String> {
     if !is_keyring_key(key) {
         return None;
     }
     
-    let entry = Entry::new(KEYRING_SERVICE, &format!("{}-{}", app.config().identifier, key));
+    let Some(entry) = keyring_entry(app, key) else { return None };
     
     match entry.get_password() {
         Ok(password) => Some(password),
@@ -44,16 +60,69 @@ fn get_from_keyring(app: &AppHandle, key: &str) -> Option<String> {
     }
 }
 
-/// Set value in keyring (encrypted)
-fn set_in_keyring(app: &AppHandle, key: &str, value: &str) {
-    if !is_keyring_key(key) {
-        return;
-    }
-    
-    let entry = Entry::new(KEYRING_SERVICE, &format!("{}-{}", app.config().identifier, key));
-    
-    if let Err(e) = entry.set_password(value) {
+/// Store a credential in the keyring. Unlike `set`, failure is reported: a
+/// credential that was not stored means the login did not stick.
+/// The renderer matches on the error prefix (ERROR_CODE in src/shared/constants.ts).
+pub fn set_credential(app: &AppHandle, key: &str, value: &str) -> Result<(), String> {
+    debug_assert!(is_keyring_key(key));
+    let result = Entry::new(KEYRING_SERVICE, &keyring_account(app, key))
+        .and_then(|entry| entry.set_password(value));
+    if let Err(e) = result {
         eprintln!("Failed to set keyring password for {}: {}", key, e);
+        return Err(format!("CredentialStoreFailed: {e}"));
+    }
+    // Drop any plain-text copy left by an older version.
+    delete_from_store(app, key);
+    Ok(())
+}
+
+/// Remove a key from settings.json, rewriting the file only if it was there.
+fn delete_from_store(app: &AppHandle, key: &str) {
+    if let Ok(store) = app.store(STORE_FILE) {
+        if store.delete(key) {
+            if let Err(e) = store.save() {
+                eprintln!("Failed to save settings after removing {}: {}", key, e);
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum MigrationStep {
+    /// The keyring cannot be read right now; try again on the next launch.
+    Keep,
+    /// The keyring already holds a newer value; drop the plain-text leftover.
+    DropPlaintext,
+    MoveToKeyring,
+}
+
+/// What to do with a plain-text credential, given the keyring lookup result.
+fn migration_step(lookup: &keyring::Result<String>) -> MigrationStep {
+    match lookup {
+        Ok(_) => MigrationStep::DropPlaintext,
+        Err(keyring::Error::NoEntry) => MigrationStep::MoveToKeyring,
+        Err(_) => MigrationStep::Keep,
+    }
+}
+
+/// Versions before keyring support kept credentials as plain text in
+/// settings.json. Move any that remain into the keyring. The plain-text copy
+/// is only removed once the keyring holds the value, so a missing or locked
+/// credential store never loses a login.
+pub fn migrate_plaintext_credentials(app: &AppHandle) {
+    let Ok(store) = app.store(STORE_FILE) else { return };
+    for key in KEYRING_KEYS {
+        let plaintext = store.get(*key).and_then(|v| v.as_str().map(String::from));
+        let Some(plaintext) = plaintext else { continue };
+        let Some(entry) = keyring_entry(app, key) else { continue };
+        match migration_step(&entry.get_password()) {
+            MigrationStep::Keep => {}
+            MigrationStep::DropPlaintext => delete_from_store(app, key),
+            MigrationStep::MoveToKeyring => {
+                // Removes the plain-text copy itself, on success only.
+                let _ = set_credential(app, key, &plaintext);
+            }
+        }
     }
 }
 
@@ -63,9 +132,9 @@ fn delete_from_keyring(app: &AppHandle, key: &str) {
         return;
     }
     
-    let entry = Entry::new(KEYRING_SERVICE, &format!("{}-{}", app.config().identifier, key));
+    let Some(entry) = keyring_entry(app, key) else { return };
     
-    if let Err(e) = entry.delete_password() {
+    if let Err(e) = entry.delete_credential() {
         // Ignore "no entry" errors
         if !matches!(e, keyring::Error::NoEntry) {
             eprintln!("Failed to delete keyring credential for {}: {}", key, e);
@@ -89,16 +158,10 @@ pub fn get_string(app: &AppHandle, key: &str) -> Option<String> {
     get(app, key).and_then(|v| v.as_str().map(String::from))
 }
 
+/// Store a non-sensitive value in settings.json. Credentials go through
+/// `set_credential`.
 pub fn set(app: &AppHandle, key: &str, value: Value) {
-    // Store sensitive keys in keyring
-    if is_keyring_key(key) {
-        if let Some(s) = value.as_str() {
-            set_in_keyring(app, key, s);
-            return;
-        }
-    }
-    
-    // Store non-sensitive keys in regular store
+    debug_assert!(!is_keyring_key(key));
     if let Ok(store) = app.store(STORE_FILE) {
         store.set(key, value);
         let _ = store.save();
@@ -168,6 +231,14 @@ macro_rules! debug_log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plaintext_is_only_dropped_when_the_keyring_has_the_value() {
+        assert_eq!(migration_step(&Ok("key".into())), MigrationStep::DropPlaintext);
+        assert_eq!(migration_step(&Err(keyring::Error::NoEntry)), MigrationStep::MoveToKeyring);
+        // Unavailable store: keep the plain-text login rather than lose it
+        assert_eq!(migration_step(&Err(keyring::Error::NoDefaultStore)), MigrationStep::Keep);
+    }
 
     #[test]
     fn test_is_keyring_key() {

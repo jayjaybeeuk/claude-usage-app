@@ -1,8 +1,7 @@
 name: Build Windows (Setup + Portable)
 
+# Manual builds of any branch. Pushes to main are built by release.yml.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -11,10 +10,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22.12"
 
@@ -39,14 +38,14 @@ jobs:
         run: cp "src-tauri/target/release/agent-usage.exe" "src-tauri/target/release/Agent-Usage_x64-portable.exe"
 
       - name: Upload Setup installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Claude-Usage-App-Setup
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
       - name: Upload Portable executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Claude-Usage-App-Portable
           path: src-tauri/target/release/*-portable.exe
