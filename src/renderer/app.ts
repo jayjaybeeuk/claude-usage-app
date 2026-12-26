@@ -1,4 +1,5 @@
 import './tauri-api' // installs window.electronAPI — must stay the first import
+import '@fontsource/libre-baskerville/latin-400.css' // title bar
 import './styles.css'
 import {
   BACKGROUND_HUE,
@@ -23,13 +24,12 @@ import type {
 // Application state
 let credentials: Credentials | null = null
 let updateInterval: ReturnType<typeof setInterval> | null = null
-let countdownInterval: ReturnType<typeof setInterval> | null = null
 let latestUsageData: UsageData | null = null
 let isExpanded = false
 let isGraphVisible = false
 let isPieVisible = false
 let lastRefreshTime: number | null = null
-let statusInterval: ReturnType<typeof setInterval> | null = null
+let lastRecordedRefresh: number | null = null
 let refreshIntervalMinutes = DEFAULT_REFRESH_MINUTES
 let isSettingsOpen = false
 let isOffline = false
@@ -41,6 +41,7 @@ const PIE_HEIGHT = 162 // pie section height including padding — must match .p
 const SONNET_ROW_HEIGHT = 30 // sonnet row height
 const EXTRA_ORG_SECTION_HEIGHT = 28 + 32 + 32 // divider + session row + weekly row
 let lastNonSettingsHeight = WIDGET_HEIGHT_COLLAPSED
+let lastAppliedHeight: number | null = null
 
 // Additional Claude organizations (the session may access several orgs, e.g.
 // an enterprise and a team org; the primary org uses the main section above)
@@ -49,11 +50,9 @@ let extraOrgs: Array<{ org: OrganizationInfo; data: UsageData }> = []
 // Codex state
 let codexHasData = false
 let latestCodexData: CodexUsageData | null = null
-let codexCountdownInterval: ReturnType<typeof setInterval> | null = null
 let isCodexGraphVisible = false
 let isCodexPieVisible = false
 let codexLastRefreshTime: number | null = null
-let codexStatusInterval: ReturnType<typeof setInterval> | null = null
 const CODEX_SECTION_BASE_HEIGHT = 28 + 32 + 32 // divider + 2 usage rows
 const CODEX_LOGIN_HEIGHT = CODEX_SECTION_BASE_HEIGHT + 20
 const CODEX_GRAPH_HEIGHT = 170
@@ -254,10 +253,17 @@ function updateRefreshIntervalUI(minutes: number): void {
   elements.refreshIntervalValue.textContent = formatRefreshInterval(minutes)
 }
 
+/** Resize the native window, unless it already has this height. */
+function applyWindowHeight(height: number): void {
+  if (height === lastAppliedHeight) return
+  lastAppliedHeight = height
+  window.electronAPI.resizeWindow(height)
+}
+
 function resizeForSettings(): void {
   const contentHeight = Math.ceil(elements.settingsContent.getBoundingClientRect().height)
   const height = Math.max(WIDGET_HEIGHT_COLLAPSED, contentHeight + 140)
-  window.electronAPI.resizeWindow(height)
+  applyWindowHeight(height)
 }
 
 async function loadRefreshInterval(): Promise<void> {
@@ -271,12 +277,47 @@ async function loadRefreshInterval(): Promise<void> {
   updateRefreshIntervalUI(refreshIntervalMinutes)
 }
 
+// One refresh cycle: fetch everything, then record history, update the tray and
+// redraw the charts once, from the combined result.
 async function refreshAllUsageData(): Promise<void> {
-  // Codex first, so the single history entry saved by fetchUsageData
-  // captures this cycle's Codex values rather than the previous one's.
-  await fetchCodexUsageData()
-  await fetchUsageData()
+  const logFailure = (error: unknown): void => console.error('Refresh failed:', error)
+  await Promise.all([
+    fetchCodexUsageData().catch(logFailure),
+    fetchUsageData().catch(logFailure),
+  ])
+  // Needs the primary org's result, to decide whether another org replaces it.
   await fetchExtraOrgsUsage()
+  await recordUsageHistory()
+  pushTrayUsage()
+  renderVisibleCharts()
+}
+
+async function recordUsageHistory(): Promise<void> {
+  // Only live data that has not been recorded yet: while offline the figures
+  // are cached ones, and after a failed fetch they are the previous cycle's.
+  if (!latestUsageData || isOffline || !lastRefreshTime || lastRefreshTime === lastRecordedRefresh) return
+  // A dataless org reports no five_hour/seven_day periods at all —
+  // recording it would fill the graph with meaningless zeros. Only keep
+  // such an entry when it carries Codex values worth graphing.
+  if (hasNoUsage(latestUsageData) && !latestCodexData) return
+
+  lastRecordedRefresh = lastRefreshTime
+  recentHistory = null
+  try {
+    await window.electronAPI.saveUsageHistoryEntry({
+      timestamp: lastRefreshTime,
+      session: latestUsageData.five_hour?.utilization || 0,
+      weekly: latestUsageData.seven_day?.utilization || 0,
+      sonnet: latestUsageData.seven_day_sonnet?.utilization || 0,
+      opus: latestUsageData.seven_day_opus?.utilization,
+      cowork: latestUsageData.seven_day_cowork?.utilization,
+      oauthApps: latestUsageData.seven_day_oauth_apps?.utilization,
+      codexSession: latestCodexData?.five_hour?.utilization,
+      codexWeekly: latestCodexData?.seven_day?.utilization,
+    })
+  } catch (error) {
+    console.error('Failed to save usage history:', error)
+  }
 }
 
 // Push the tray stats built from the latest known data (primary org,
@@ -358,7 +399,6 @@ async function fetchExtraOrgsUsage(allowPromotion = true): Promise<void> {
     }
 
     renderExtraOrgSections()
-    pushTrayUsage()
     resizeWidget()
   } catch (error) {
     // Non-fatal: the primary section is unaffected by multi-org failures.
@@ -449,17 +489,19 @@ async function setRefreshIntervalMinutes(minutes: number): Promise<void> {
 // Theme management
 function applyTheme(theme: TTheme): void {
   document.documentElement.setAttribute('data-theme', theme)
-  requestAnimationFrame(() => {
-    if (latestUsageData) {
-      if (isGraphVisible) void renderUsageChart()
-      if (isPieVisible) renderPieChart()
-    }
+  requestAnimationFrame(renderVisibleCharts)
+}
 
-    if (latestCodexData) {
-      if (isCodexGraphVisible) void renderCodexUsageChart()
-      if (isCodexPieVisible) renderCodexPieChart()
-    }
-  })
+function renderVisibleCharts(): void {
+  if (latestUsageData) {
+    if (isGraphVisible) void renderUsageChart()
+    if (isPieVisible) renderPieChart()
+  }
+
+  if (latestCodexData) {
+    if (isCodexGraphVisible) void renderCodexUsageChart()
+    if (isCodexPieVisible) renderCodexPieChart()
+  }
 }
 
 function applyBackgroundHue(backgroundHue: TBackgroundHue): void {
@@ -551,6 +593,17 @@ async function setAutoStartEnabled(enabled: boolean): Promise<void> {
   }
 }
 
+async function loadCredentials(): Promise<Credentials> {
+  try {
+    return await window.electronAPI.getCredentials()
+  } catch (error) {
+    // A failing settings store must not leave the app stuck on the
+    // loading spinner — fall through to the login screen.
+    console.error('Failed to load credentials:', error)
+    return { sessionKey: null, organizationId: null }
+  }
+}
+
 // Initialize
 async function init(): Promise<void> {
   // Apply platform-specific CSS class to body
@@ -564,18 +617,14 @@ async function init(): Promise<void> {
   }
 
   setupEventListeners()
-  await loadRefreshInterval()
-  await loadTheme()
-  await loadBackgroundHue()
-  await checkAutoStartSupport()
-  try {
-    credentials = await window.electronAPI.getCredentials()
-  } catch (error) {
-    // A failing settings store must not leave the app stuck on the
-    // loading spinner — fall through to the login screen.
-    console.error('Failed to load credentials:', error)
-    credentials = { sessionKey: null, organizationId: null }
-  }
+  const [savedCredentials] = await Promise.all([
+    loadCredentials(),
+    loadRefreshInterval(),
+    loadTheme(),
+    loadBackgroundHue(),
+    checkAutoStartSupport(),
+  ])
+  credentials = savedCredentials
 
   if (credentials.sessionKey && credentials.organizationId) {
     showMainContent()
@@ -676,7 +725,7 @@ function setupEventListeners(): void {
   elements.closeSettingsBtn.addEventListener('click', () => {
     elements.settingsOverlay.style.display = 'none'
     isSettingsOpen = false
-    window.electronAPI.resizeWindow(lastNonSettingsHeight)
+    applyWindowHeight(lastNonSettingsHeight)
   })
 
   elements.refreshIntervalSlider.addEventListener('input', (event: Event) => {
@@ -713,11 +762,12 @@ function setupEventListeners(): void {
     elements.settingsOverlay.style.display = 'none'
     isSettingsOpen = false
     showLoginRequired()
-    window.electronAPI.resizeWindow(WIDGET_HEIGHT_COLLAPSED)
+    applyWindowHeight(WIDGET_HEIGHT_COLLAPSED)
   })
 
   elements.clearHistoryBtn.addEventListener('click', async () => {
     await window.electronAPI.clearUsageHistory()
+    recentHistory = null
     elements.clearHistoryBtn.textContent = 'Cleared!'
     setTimeout(() => {
       elements.clearHistoryBtn.textContent = 'Clear History'
@@ -750,6 +800,13 @@ function setupEventListeners(): void {
     debugLog('Session expired event received')
     credentials = { sessionKey: null, organizationId: null }
     showLoginRequired()
+  })
+
+  // Hidden to the tray: nothing to animate until the window is shown again
+  window.electronAPI.onWindowVisibility((visible) => {
+    isWindowHidden = !visible
+    if (visible) renderTick(true)
+    syncTicker()
   })
 
   // Forward debug logs from main process to renderer DevTools console
@@ -906,44 +963,9 @@ async function fetchUsageData(): Promise<void> {
     stopOfflineRetry()
     updateUI(data)
 
-    // Record usage history entry
     lastRefreshTime = Date.now()
     updateStatusText()
-    startStatusTimer()
-
-    // A dataless org reports no five_hour/seven_day periods at all —
-    // recording it would fill the graph with meaningless zeros. Only keep
-    // such an entry when it carries Codex values worth graphing.
-    if (!hasNoUsage(data) || latestCodexData) {
-      const historyEntry: UsageHistoryEntry = {
-        timestamp: lastRefreshTime,
-        session: data.five_hour?.utilization || 0,
-        weekly: data.seven_day?.utilization || 0,
-        sonnet: data.seven_day_sonnet?.utilization || 0,
-        opus: data.seven_day_opus?.utilization,
-        cowork: data.seven_day_cowork?.utilization,
-        oauthApps: data.seven_day_oauth_apps?.utilization,
-        codexSession: latestCodexData?.five_hour?.utilization,
-        codexWeekly: latestCodexData?.seven_day?.utilization,
-      }
-      await window.electronAPI.saveUsageHistoryEntry(historyEntry)
-    }
-
-    // Update tray with latest stats (includes additional orgs and Codex)
-    pushTrayUsage()
-
-    // Refresh graph if visible
-    if (isGraphVisible) {
-      renderUsageChart()
-    }
-
-    // Refresh pie chart if visible
-    if (isPieVisible) {
-      renderPieChart()
-    }
-    if (isCodexGraphVisible) {
-      renderCodexUsageChart()
-    }
+    setTicking({ status: true })
   } catch (error) {
     if (credentials !== requestedAs) return
     console.error('Error fetching usage data:', error)
@@ -959,7 +981,7 @@ async function fetchUsageData(): Promise<void> {
         updateUI(cached.data)
         lastRefreshTime = cached.timestamp          // use original fetch time, NOT Date.now()
         updateStatusText()
-        startStatusTimer()
+        setTicking({ status: true })
         startOfflineRetry()
       }
       // If no cache: remain on whatever screen was already shown (login or loading state)
@@ -1116,7 +1138,7 @@ function resizeWidget(): void {
   if (elements.mainContent.style.display === 'none') {
     lastNonSettingsHeight = WIDGET_HEIGHT_COLLAPSED
     if (!isSettingsOpen) {
-      window.electronAPI.resizeWindow(WIDGET_HEIGHT_COLLAPSED)
+      applyWindowHeight(WIDGET_HEIGHT_COLLAPSED)
     }
     return
   }
@@ -1169,7 +1191,7 @@ function resizeWidget(): void {
 
   lastNonSettingsHeight = height
   if (!isSettingsOpen) {
-    window.electronAPI.resizeWindow(height)
+    applyWindowHeight(height)
   }
 }
 
@@ -1197,7 +1219,7 @@ function updateUI(data: UsageData): void {
   refreshTimers()
   if (isExpanded) refreshExtraTimers()
   resizeWidget()
-  startCountdown()
+  setTicking({ usage: true })
 }
 
 // Track if we've already triggered a refresh for expired timers
@@ -1218,9 +1240,7 @@ function refreshTimers(): void {
       sessionResetTriggered = true
       debugLog('Session timer expired, triggering refresh...')
       // Wait a few seconds for the server to update, then refresh
-      setTimeout(() => {
-        fetchUsageData()
-      }, 3000)
+      setTimeout(refreshAllUsageData, 3000)
     } else if (sessionDiff > 0) {
       sessionResetTriggered = false // Reset flag when timer is active again
     }
@@ -1241,9 +1261,7 @@ function refreshTimers(): void {
     if (weeklyDiff <= 0 && !weeklyResetTriggered) {
       weeklyResetTriggered = true
       debugLog('Weekly timer expired, triggering refresh...')
-      setTimeout(() => {
-        fetchUsageData()
-      }, 3000)
+      setTimeout(refreshAllUsageData, 3000)
     } else if (weeklyDiff > 0) {
       weeklyResetTriggered = false
     }
@@ -1260,14 +1278,66 @@ function refreshTimers(): void {
   )
 }
 
-function startCountdown(): void {
-  if (countdownInterval) clearInterval(countdownInterval)
-  countdownInterval = setInterval(() => {
+// ─── Ticker ──────────────────────────────────────────────────────────────────
+// A single 1-second interval drives every countdown and "Refreshed X ago" text.
+// It only runs while something needs it and the window is visible.
+
+const STATUS_EVERY_TICKS = 30
+const ticking = { usage: false, status: false, codex: false, codexStatus: false }
+let ticker: ReturnType<typeof setInterval> | null = null
+let tickCount = 0
+let isWindowHidden = false
+let hiddenResetTimeout: ReturnType<typeof setTimeout> | null = null
+
+function renderTick(includeStatus: boolean): void {
+  if (ticking.usage) {
     refreshTimers()
     refreshSonnetTimer()
     if (isExpanded) refreshExtraTimers()
     if (extraOrgs.length > 0) refreshExtraOrgTimers()
-  }, 1000)
+  }
+  if (ticking.codex && latestCodexData) updateCodexUI(latestCodexData)
+  if (!includeStatus) return
+  if (ticking.status) updateStatusText()
+  if (ticking.codexStatus) updateCodexStatusText()
+}
+
+function syncTicker(): void {
+  const needed = !isWindowHidden && Object.values(ticking).some(Boolean)
+  if (needed && !ticker) {
+    ticker = setInterval(() => {
+      tickCount += 1
+      renderTick(tickCount % STATUS_EVERY_TICKS === 0)
+    }, 1000)
+  } else if (!needed && ticker) {
+    clearInterval(ticker)
+    ticker = null
+  }
+  scheduleHiddenReset()
+}
+
+// refreshTimers also refetches when a usage window resets. While hidden, wake
+// up once for the next reset so the tray does not keep showing old figures.
+function scheduleHiddenReset(): void {
+  if (hiddenResetTimeout) clearTimeout(hiddenResetTimeout)
+  hiddenResetTimeout = null
+  if (!isWindowHidden || !ticking.usage || !latestUsageData) return
+
+  const now = Date.now()
+  const upcoming = [latestUsageData.five_hour, latestUsageData.seven_day]
+    .map((period) => (period?.resets_at ? new Date(period.resets_at).getTime() : 0))
+    .filter((time) => time > now)
+  if (upcoming.length > 0) {
+    hiddenResetTimeout = setTimeout(() => {
+      refreshTimers()
+      scheduleHiddenReset()
+    }, Math.min(...upcoming) - now + 1000)
+  }
+}
+
+function setTicking(changes: Partial<typeof ticking>): void {
+  Object.assign(ticking, changes)
+  syncTicker()
 }
 
 function refreshSonnetTimer(): void {
@@ -1379,10 +1449,6 @@ function showLoginRequired(): void {
   latestUsageData = null
   sessionResetTriggered = false
   weeklyResetTriggered = false
-  if (countdownInterval) {
-    clearInterval(countdownInterval)
-    countdownInterval = null
-  }
   elements.extraOrgsSection.innerHTML = ''
   elements.loadingContainer.style.display = 'none'
   elements.loginContainer.style.display = 'flex'
@@ -1395,12 +1461,7 @@ function showLoginRequired(): void {
   elements.sessionKeyInput.value = ''
   stopAutoUpdate()
   stopOfflineRetry()
-  if (statusInterval) {
-    clearInterval(statusInterval)
-    statusInterval = null
-  }
-  stopCodexCountdown()
-  stopCodexStatusTimer()
+  setTicking({ usage: false, status: false, codex: false, codexStatus: false })
 }
 
 function showNoUsage(): void {
@@ -1447,10 +1508,10 @@ function startOfflineRetry(): void {
       updateUI(data)
       lastRefreshTime = Date.now()
       updateStatusText()
-      startStatusTimer()
+      setTicking({ status: true })
       startAutoUpdate()
     } catch {
-      // Still offline — statusInterval already ticking via startStatusTimer
+      // Still offline — the status text keeps ticking
     }
   }, refreshIntervalMinutes * 60 * 1000)
 }
@@ -1486,11 +1547,6 @@ function updateStatusText(): void {
   }
 }
 
-function startStatusTimer(): void {
-  if (statusInterval) clearInterval(statusInterval)
-  statusInterval = setInterval(updateStatusText, 30000) // update every 30s
-}
-
 function updateCodexStatusText(): void {
   if (!codexLastRefreshTime) {
     elements.codexStatusText.textContent = 'Refreshed just now'
@@ -1504,18 +1560,6 @@ function updateCodexStatusText(): void {
     elements.codexStatusText.textContent = 'Refreshed 1 minute ago'
   } else {
     elements.codexStatusText.textContent = `Refreshed ${minutes} minutes ago`
-  }
-}
-
-function startCodexStatusTimer(): void {
-  stopCodexStatusTimer()
-  codexStatusInterval = setInterval(updateCodexStatusText, 30000)
-}
-
-function stopCodexStatusTimer(): void {
-  if (codexStatusInterval) {
-    clearInterval(codexStatusInterval)
-    codexStatusInterval = null
   }
 }
 
@@ -1549,8 +1593,7 @@ function showCodexLogin(): void {
   elements.codexPieSection.style.display = 'none'
   elements.codexGraphToggleBtn.classList.remove('active')
   elements.codexPieToggleBtn.classList.remove('active')
-  stopCodexCountdown()
-  stopCodexStatusTimer()
+  setTicking({ codex: false, codexStatus: false })
   elements.codexStatusText.textContent = 'Connect Codex to load usage'
 }
 
@@ -1563,47 +1606,31 @@ function showCodexContent(): void {
 async function fetchCodexUsageData(): Promise<void> {
   try {
     const data = await window.electronAPI.fetchCodexUsageData()
+    if (!credentials?.sessionKey) return // logged out meanwhile
     latestCodexData = data
     showCodexContent()
     updateCodexUI(data)
-    startCodexCountdown()
     codexLastRefreshTime = Date.now()
     updateCodexStatusText()
-    startCodexStatusTimer()
+    setTicking({ codex: true, codexStatus: true })
 
-    // History is recorded once per refresh cycle by fetchUsageData, which
-    // includes these Codex values (refreshAllUsageData fetches Codex first).
-
-    // Update tray with Codex stats included
-    pushTrayUsage()
-    if (isCodexGraphVisible) {
-      renderCodexUsageChart()
-    }
-    if (isCodexPieVisible) {
-      renderCodexPieChart()
-    }
     resizeWidget()
   } catch (error) {
+    if (!credentials?.sessionKey) return
     if (hasErrorCode(error, ERROR_CODE.codexSessionExpired, ERROR_CODE.missingCodexCredentials)) {
       codexHasData = false
       showCodexLogin()
     } else {
       // Try cached
       const cached = await window.electronAPI.getCachedCodexUsage()
+      if (!credentials?.sessionKey) return
       if (cached) {
         latestCodexData = cached.data
         showCodexContent()
         updateCodexUI(cached.data)
-        startCodexCountdown()
         codexLastRefreshTime = cached.timestamp
         updateCodexStatusText()
-        startCodexStatusTimer()
-        if (isCodexGraphVisible) {
-          renderCodexUsageChart()
-        }
-        if (isCodexPieVisible) {
-          renderCodexPieChart()
-        }
+        setTicking({ codex: true, codexStatus: true })
         resizeWidget()
       } else {
         codexHasData = false
@@ -1627,20 +1654,6 @@ function updateCodexUI(data: CodexUsageData): void {
   updateTimer(elements.codexWeeklyTimer, elements.codexWeeklyTimeText, data.seven_day?.resets_at ?? null, 7 * 24 * 60)
 }
 
-function startCodexCountdown(): void {
-  stopCodexCountdown()
-  codexCountdownInterval = setInterval(() => {
-    if (latestCodexData) updateCodexUI(latestCodexData)
-  }, 1000)
-}
-
-function stopCodexCountdown(): void {
-  if (codexCountdownInterval) {
-    clearInterval(codexCountdownInterval)
-    codexCountdownInterval = null
-  }
-}
-
 async function handleCodexAutoDetect(): Promise<void> {
   elements.codexAutoDetectBtn.disabled = true
   elements.codexAutoDetectBtn.textContent = 'Detecting...'
@@ -1654,6 +1667,7 @@ async function handleCodexAutoDetect(): Promise<void> {
         cookieName: result.cookieName,
       })
       await fetchCodexUsageData()
+      pushTrayUsage()
     } else {
       elements.codexLoginError.textContent = result.error || 'Detection failed'
     }
@@ -1680,6 +1694,7 @@ async function handleCodexManualToken(): Promise<void> {
     await window.electronAPI.saveCodexCredentials({ accessToken: token })
     elements.codexTokenInput.value = ''
     await fetchCodexUsageData()
+    pushTrayUsage()
     if (!codexHasData) {
       elements.codexTokenError.textContent = 'Token saved but fetch failed. Check the token is valid.'
     }
@@ -1706,15 +1721,27 @@ function groupHistoryByHour(recent: UsageHistoryEntry[]): Record<string, UsageHi
   return hourlyData
 }
 
+const CHART_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+let recentHistory: Promise<UsageHistoryEntry[]> | null = null
+
+/** The last 7 days of history. Charts drawn together share one request. */
+function loadRecentHistory(): Promise<UsageHistoryEntry[]> {
+  if (!recentHistory) {
+    const request = window.electronAPI.getUsageHistory(Date.now() - CHART_WINDOW_MS)
+    recentHistory = request
+    const release = (): void => {
+      if (recentHistory === request) recentHistory = null
+    }
+    request.then(release, release)
+  }
+  return recentHistory
+}
+
 // Lightweight Canvas 2D usage history chart (no external dependencies)
 async function renderUsageChart(): Promise<void> {
   try {
     const { claudePrimary, claudeSecondary, claudeSecondaryLight } = getThemeColors()
-    const history = await window.electronAPI.getUsageHistory()
-
-    // Filter to last 7 days
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
-    const recent = history.filter((e) => e.timestamp >= sevenDaysAgo)
+    const recent = await loadRecentHistory()
 
     // Group by hour for cleaner display
     const hourlyData = groupHistoryByHour(recent)
@@ -2055,9 +2082,8 @@ function renderPieChart(): void {
 async function renderCodexUsageChart(): Promise<void> {
   try {
     const { codexPrimary, codexSecondary } = getThemeColors()
-    const history = await window.electronAPI.getUsageHistory()
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
-    const recent = history.filter((e) => e.timestamp >= sevenDaysAgo && (e.codexSession != null || e.codexWeekly != null))
+    const history = await loadRecentHistory()
+    const recent = history.filter((e) => e.codexSession != null || e.codexWeekly != null)
 
     const hourlyData = groupHistoryByHour(recent)
 
@@ -2252,8 +2278,6 @@ init()
 window.addEventListener('beforeunload', () => {
   stopAutoUpdate()
   stopOfflineRetry()
-  stopCodexCountdown()
-  stopCodexStatusTimer()
-  if (countdownInterval) clearInterval(countdownInterval)
-  if (statusInterval) clearInterval(statusInterval)
+  if (ticker) clearInterval(ticker)
+  if (hiddenResetTimeout) clearTimeout(hiddenResetTimeout)
 })

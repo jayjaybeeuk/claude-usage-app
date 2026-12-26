@@ -1,8 +1,8 @@
-//! Window controls, settings, usage history, and auto-start commands,
+//! Window controls, settings, and auto-start commands,
 //! ported from the Electron IPC handlers.
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -104,21 +104,33 @@ pub fn restore_window_position(app: &AppHandle, win: &tauri::WebviewWindow) {
     }
 }
 
-#[tauri::command]
-pub fn minimize_window(app: AppHandle) {
-    flush_window_position(&app);
+/// Show the widget and tell the renderer, which pauses its timers while hidden.
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = app.emit("window-visibility", true);
+    }
+}
+
+/// Hide the widget to the tray. All hiding goes through here so that the
+/// renderer always hears about it.
+pub fn hide_main_window(app: &AppHandle) {
+    flush_window_position(app);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
+        let _ = app.emit("window-visibility", false);
     }
+}
+
+#[tauri::command]
+pub fn minimize_window(app: AppHandle) {
+    hide_main_window(&app);
 }
 
 #[tauri::command]
 pub fn close_window(app: AppHandle) {
     // Hide to tray on all platforms (X button = minimize to tray).
-    flush_window_position(&app);
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.hide();
-    }
+    hide_main_window(&app);
 }
 
 #[tauri::command]
@@ -165,37 +177,6 @@ pub fn get_platform() -> &'static str {
             }
         }
     }
-}
-
-// ─── Usage history (30-day retention) ────────────────────────────────────────
-
-#[tauri::command]
-pub fn get_usage_history(app: AppHandle) -> Value {
-    settings::get(&app, "usageHistory").unwrap_or_else(|| json!([]))
-}
-
-#[tauri::command]
-pub fn save_usage_history_entry(app: AppHandle, entry: Value) -> bool {
-    let mut history = settings::get(&app, "usageHistory")
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
-    history.push(entry);
-    // Prune entries older than 30 days.
-    let cutoff = settings::now_ms() - 30 * 24 * 60 * 60 * 1000;
-    history.retain(|e| {
-        e.get("timestamp")
-            .and_then(|t| t.as_i64())
-            .map(|t| t >= cutoff)
-            .unwrap_or(false)
-    });
-    settings::set(&app, "usageHistory", Value::Array(history));
-    true
-}
-
-#[tauri::command]
-pub fn clear_usage_history(app: AppHandle) -> bool {
-    settings::set(&app, "usageHistory", json!([]));
-    true
 }
 
 // ─── Refresh interval / theme settings ───────────────────────────────────────

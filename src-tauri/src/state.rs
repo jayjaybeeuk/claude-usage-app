@@ -7,7 +7,7 @@ use tauri::async_runtime::JoinHandle;
 use tokio::sync::oneshot;
 
 /// Usage stats pushed from the renderer for tray display.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrayStats {
     pub session: f64,
@@ -23,7 +23,7 @@ pub struct TrayStats {
     pub orgs: Vec<TrayOrgStats>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrayOrgStats {
     #[serde(default)]

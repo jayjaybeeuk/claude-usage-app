@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod commands;
 mod fetch_via_window;
+mod history;
 mod settings;
 mod state;
 mod tray;
@@ -20,8 +21,8 @@ fn main() {
         // Must be registered first: focuses the existing widget when a second
         // instance is launched (Electron's requestSingleInstanceLock).
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            commands::show_main_window(app);
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
                 let _ = win.unminimize();
                 let _ = win.set_focus();
             }
@@ -59,9 +60,9 @@ fn main() {
             commands::open_external,
             commands::get_platform,
             // Usage history + settings
-            commands::get_usage_history,
-            commands::save_usage_history_entry,
-            commands::clear_usage_history,
+            history::get_usage_history,
+            history::save_usage_history_entry,
+            history::clear_usage_history,
             commands::get_refresh_interval,
             commands::set_refresh_interval,
             commands::get_theme,
@@ -79,6 +80,7 @@ fn main() {
             let handle = app.handle().clone();
 
             settings::migrate_plaintext_credentials(&handle);
+            history::migrate_from_settings(&handle);
 
             // Menu bar widget: no dock icon / app switcher entry on macOS.
             #[cfg(target_os = "macos")]
@@ -135,8 +137,7 @@ fn main() {
                 // Hide to tray instead of quitting (tray Exit calls app.exit).
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    commands::flush_window_position(window.app_handle());
-                    let _ = window.hide();
+                    commands::hide_main_window(window.app_handle());
                 }
                 WindowEvent::Destroyed => {
                     commands::flush_window_position(window.app_handle());

@@ -131,8 +131,12 @@ export function createBackend(overrides: Partial<BackendState> = {}): Backend {
         return 'darwin'
 
       // Usage history + settings
-      case 'get_usage_history':
-        return state.history
+      case 'get_usage_history': {
+        const since = args.sinceTimestamp as number | null
+        return since == null
+          ? state.history
+          : state.history.filter((e) => (e as { timestamp: number }).timestamp >= since)
+      }
       case 'save_usage_history_entry':
         state.history.push(args.entry)
         return true
@@ -203,6 +207,22 @@ export function backend(): Backend {
 }
 
 export const flush = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** Hold the response of every call to `cmd` until the returned function is called. */
+export function hold(b: Backend, cmd: string): () => void {
+  let release = (): void => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const invoke = b.invoke
+  b.invoke = async (name, args) => {
+    const result = invoke(name, args)
+    if (name === cmd) {
+      result.catch(() => {}) // observed after the gate opens
+      await gate
+    }
+    return result
+  }
+  return release
+}
 
 /** Import the app module fresh (module registry is reset in setup.ts). */
 export async function bootApp(): Promise<Backend> {

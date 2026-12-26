@@ -1,24 +1,8 @@
 /** Responses that arrive after logout belong to the old login and are dropped. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { backend, bootApp, flush, sampleUsage, type Backend } from './backend'
+import { backend, bootApp, flush, hold, sampleCodexUsage, sampleUsage, type Backend } from './backend'
 
 const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement
-
-/** Hold every call to `cmd` until the returned function is called. */
-function hold(b: Backend, cmd: string): () => void {
-  let release = (): void => {}
-  const gate = new Promise<void>((resolve) => { release = resolve })
-  const invoke = b.invoke
-  b.invoke = async (name, args) => {
-    const result = invoke(name, args)
-    if (name === cmd) {
-      result.catch(() => {}) // observed after the gate opens
-      await gate
-    }
-    return result
-  }
-  return release
-}
 
 async function bootLoggedIn(): Promise<Backend> {
   const b = backend()
@@ -53,6 +37,20 @@ describe('logging out while a refresh is in flight', () => {
     expect(el('loginContainer').style.display).not.toBe('none')
     expect(el('mainContent').style.display).toBe('none')
     expect(b.callsFor('update_tray_usage').length).toBe(trayUpdates)
+  })
+
+  it('ignores a late Codex response', async () => {
+    const b = await bootLoggedIn()
+    b.state.codexCredentials = { accessToken: 'tok' }
+    b.state.codexUsageData = sampleCodexUsage()
+    const release = hold(b, 'fetch_codex_usage')
+    el('refreshBtn').click()
+    await flush(10)
+    el('logoutBtn').click()
+    await flush(10)
+    release()
+    await flush(40)
+    expect(el('codexContent').style.display).toBe('none')
   })
 
   it('stops the offline retry', async () => {

@@ -142,6 +142,7 @@ export interface ElectronAPI {
   setWindowPosition: (position: WindowPosition) => Promise<boolean>
   onRefreshUsage: (callback: () => void) => void
   onSessionExpired: (callback: () => void) => void
+  onWindowVisibility: (callback: (visible: boolean) => void) => void
   onDebugLog: (callback: (label: string, data: unknown) => void) => void
   fetchUsageData: () => Promise<UsageData>
   getCachedUsage: () => Promise<CachedUsageData | null>
@@ -149,7 +150,8 @@ export interface ElectronAPI {
   fetchUsageDataForOrg: (organizationId: string) => Promise<UsageData>
   openExternal: (url: string) => void
   updateTrayUsage: (stats: TrayUsageStats) => void
-  getUsageHistory: () => Promise<UsageHistoryEntry[]>
+  /** Entries at or after sinceTimestamp (Unix ms), or all of them. */
+  getUsageHistory: (sinceTimestamp?: number) => Promise<UsageHistoryEntry[]>
   saveUsageHistoryEntry: (entry: UsageHistoryEntry) => Promise<boolean>
   clearUsageHistory: () => Promise<boolean>
   getPlatform: () => Promise<string>
