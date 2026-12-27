@@ -79,6 +79,9 @@ const api: ElectronAPI = {
   onSessionExpired: (callback: () => void) => {
     void listen('session-expired', () => callback())
   },
+  onWindowVisibility: (callback: (visible: boolean) => void) => {
+    void listen<boolean>('window-visibility', (event) => callback(event.payload))
+  },
   onDebugLog: (callback: (label: string, data: unknown) => void) => {
     void listen<{ label: string; data: unknown }>('debug-log', (event) =>
       callback(event.payload.label, event.payload.data),
@@ -95,7 +98,8 @@ const api: ElectronAPI = {
   updateTrayUsage: (stats: TrayUsageStats) => void call('update_tray_usage', { stats }),
 
   // Usage history
-  getUsageHistory: () => call<UsageHistoryEntry[]>('get_usage_history'),
+  getUsageHistory: (sinceTimestamp?: number) =>
+    call<UsageHistoryEntry[]>('get_usage_history', { sinceTimestamp: sinceTimestamp ?? null }),
   saveUsageHistoryEntry: (entry: UsageHistoryEntry) =>
     call<boolean>('save_usage_history_entry', { entry }),
   clearUsageHistory: () => call<boolean>('clear_usage_history'),

@@ -285,6 +285,7 @@ https://claude.ai/api/organizations/{org_id}/usage
 
 ```
 <app data dir>/com.claudeusage.widget/settings.json
+<app data dir>/com.claudeusage.widget/usage_history.json
 ```
 
 **Debug Mode:**

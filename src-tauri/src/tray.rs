@@ -105,9 +105,9 @@ fn build_menu(app: &AppHandle, stats: Option<&TrayStats>) -> tauri::Result<Menu<
 fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     match event.id().as_ref() {
         "show" => {
+            commands::show_main_window(app);
+            #[cfg(target_os = "macos")]
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                #[cfg(target_os = "macos")]
                 let _ = win.set_focus();
             }
         }
@@ -147,11 +147,12 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                if let Some(win) = tray.app_handle().get_webview_window("main") {
+                let app = tray.app_handle();
+                if let Some(win) = app.get_webview_window("main") {
                     if win.is_visible().unwrap_or(false) {
-                        let _ = win.hide();
+                        commands::hide_main_window(app);
                     } else {
-                        let _ = win.show();
+                        commands::show_main_window(app);
                     }
                 }
             }
@@ -273,6 +274,9 @@ mod tests {
 
 #[tauri::command]
 pub fn update_tray_usage(app: AppHandle, stats: TrayStats) {
-    *app.state::<AppState>().tray_stats.lock().unwrap() = Some(stats);
-    update_tray(&app);
+    // Rebuilding the native menu is comparatively costly; skip it when nothing
+    // changed since the last refresh.
+    if app.state::<AppState>().tray_stats.lock().unwrap().replace(stats.clone()) != Some(stats) {
+        update_tray(&app);
+    }
 }

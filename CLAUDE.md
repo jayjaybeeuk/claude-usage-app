@@ -12,7 +12,8 @@ src-tauri/               # Rust backend (Tauri main process)
 ├── capabilities/        # ACL: default.json (main window), remote-fetch.json (claude.ai IPC)
 └── src/
     ├── main.rs          # Builder setup, plugins, window lifecycle, position persistence
-    ├── commands.rs      # Window controls, settings, usage history, auto-start commands
+    ├── commands.rs      # Window controls, settings, auto-start commands
+    ├── history.rs       # Usage history (usage_history.json, 30-day retention)
     ├── claude.rs        # Claude credentials, login capture, usage fetch + normalization
     ├── codex.rs         # Codex (ChatGPT) token detection + reqwest usage fetch
     ├── fetch_via_window.rs  # Hidden webview HTTP fetcher (Cloudflare bypass)
@@ -81,6 +82,10 @@ Rust-only iteration: `cd src-tauri && cargo check`.
 - **Cookie planting**: There is no cross-platform set-cookie API in Tauri, so `claude.rs::ensure_session_cookie` loads a claude.ai-origin page hidden and sets `document.cookie` (not HttpOnly, which the server doesn't require inbound). Login-window cookies persist naturally in the shared webview data store.
 - **Login capture**: `detect_session_key` opens a visible webview window at claude.ai/login and polls `cookies_for_url` for the `sessionKey` cookie. Embedded in-app login is blocked by Cloudflare — keep the separate-window flow.
 - **Credential storage**: session key, org id and Codex token live in the OS credential store via `keyring` (`KEYRING_KEYS` in `settings.rs`); everything else is in the `tauri-plugin-store` JSON file (`settings.json` in app data dir), same key names as the old electron-store schema. Plain-text credentials left by older versions are moved to the keyring at startup.
+- **Refresh cycle**: `refreshAllUsageData` fetches Codex and Claude in parallel, then extra orgs, then records history, pushes the tray and redraws charts once each. The fetch functions must not do those last three themselves.
+- **Ticker**: one 1-second interval in `app.ts` drives all countdowns and status text; turn parts on or off with `setTicking`. It stops while the window is hidden, so always show/hide the main window through `show_main_window`/`hide_main_window` (they emit `window-visibility`).
+- **Usage history**: lives in `usage_history.json`, not `settings.json`, because settings are rewritten on every change. Charts read it through `loadRecentHistory`.
+- **No external resources**: fonts and styles are bundled; the CSP allows only `'self'` for both.
 - **No inline styles**: the CSP drops `style="..."` attributes (also via `innerHTML`) and `<style>` tags in every build, and the tests' happy-dom does not enforce it. Use `styles.css`, SVG attributes, or `el.style` from script; `data-initially-hidden` hides an element until `app.ts` runs.
 - **Releases**: every push to main runs `release.yml`, which calls `test.yml` first and only then bumps the version, tags, builds and publishes. The `build-*.yml` workflows are manual only.
 - **Usage errors**: claude.ai reports failures as JSON with an `error` object, so usage payloads go through `check_usage_payload`. Only session problems (`requires_login`) may clear stored credentials; outages (5xx/429, timeouts) must not.
@@ -92,7 +97,7 @@ Rust-only iteration: `cd src-tauri && cargo check`.
 
 ## IPC Commands
 
-Defined across `src-tauri/src/*.rs` (`#[tauri::command]`), registered in `main.rs`, and wrapped 1:1 by `src/renderer/tauri-api.ts` behind the `ElectronAPI` interface (`src/shared/ipc-types.ts`). Key commands: `get_credentials`, `save_credentials`, `fetch_usage_data`, `resize_window`, `update_tray_usage`, `detect_session_key`. Rust→renderer events: `refresh-usage`, `session-expired`, `codex-session-expired`, `debug-log`.
+Defined across `src-tauri/src/*.rs` (`#[tauri::command]`), registered in `main.rs`, and wrapped 1:1 by `src/renderer/tauri-api.ts` behind the `ElectronAPI` interface (`src/shared/ipc-types.ts`). Key commands: `get_credentials`, `save_credentials`, `fetch_usage_data`, `resize_window`, `update_tray_usage`, `detect_session_key`. Rust→renderer events: `refresh-usage`, `window-visibility`, `session-expired`, `codex-session-expired`, `debug-log`.
 
 ## API Endpoints
 
